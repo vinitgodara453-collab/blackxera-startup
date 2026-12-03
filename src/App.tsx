@@ -1,0 +1,853 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  HelpCircle,
+  Layers,
+  Lock,
+  Rocket,
+  Send,
+  ShieldCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import heroBlackImg from './assets/images/startup_black_hero_1796316667975.jpg';
+import {
+  AppBrandId,
+  RealAppIcon,
+} from './components/startup/RealAppIcons';
+import {
+  DEFAULT_STARTUP_OWNER,
+  STARTUP_APPS_CATALOG,
+  StartupOwnerConfig,
+} from './data/startupAppsCatalog';
+import {
+  StartupCheckoutModal,
+  StartupOrderReceipt,
+} from './components/startup/StartupCheckoutModal';
+import { OwnerDeliveryPanel } from './components/startup/OwnerDeliveryPanel';
+
+type PlaybookViewTab = 'real' | 'panel' | 'accounts' | 'margin';
+
+const STORAGE_OWNER = 'bx_startup_owner_v2';
+const STORAGE_ORDERS = 'bx_startup_orders_v1';
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function App() {
+  const [ownerConfig, setOwnerConfig] = useState<StartupOwnerConfig>(() =>
+    readStorage(STORAGE_OWNER, DEFAULT_STARTUP_OWNER)
+  );
+  const [orders, setOrders] = useState<StartupOrderReceipt[]>(() =>
+    readStorage(STORAGE_ORDERS, [])
+  );
+  const [selectedAppId, setSelectedAppId] = useState<AppBrandId>('telegram');
+  const [appSubTab, setAppSubTab] = useState<PlaybookViewTab>('real');
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [ownerOpen, setOwnerOpen] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Per-app live margin calculator overrides
+  const activeApp =
+    STARTUP_APPS_CATALOG.find((a) => a.id === selectedAppId) ||
+    STARTUP_APPS_CATALOG[0];
+
+  const [calcQty, setCalcQty] = useState(1000);
+  const [calcBuy, setCalcBuy] = useState(activeApp.buyCostPer1K);
+  const [calcSell, setCalcSell] = useState(activeApp.sellPricePer1K);
+
+  useEffect(() => {
+    setCalcBuy(activeApp.buyCostPer1K);
+    setCalcSell(activeApp.sellPricePer1K);
+  }, [activeApp]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_OWNER, JSON.stringify(ownerConfig));
+      localStorage.setItem(STORAGE_ORDERS, JSON.stringify(orders));
+    } catch {
+      // ignore storage errors
+    }
+  }, [ownerConfig, orders]);
+
+  const unlocked = orders.length > 0;
+  const price = ownerConfig.startupPriceInr || 200;
+
+  const costTotal = Math.round((calcQty / 1000) * calcBuy * 100) / 100;
+  const sellTotal = Math.round((calcQty / 1000) * calcSell * 100) / 100;
+  const profitTotal = Math.round((sellTotal - costTotal) * 100) / 100;
+
+  const copySnippet = (id: string, text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1600);
+  };
+
+  const scrollTo = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const savedDispatcherSnippet = `# Saved Messages -> Buyer Auto-Forwarder (${ownerConfig.brandName})
+from telethon.sync import TelegramClient
+import time, requests
+
+API_ID = 12345678
+API_HASH = "YOUR_API_HASH"
+STORE_API = "${typeof window !== 'undefined' ? window.location.origin : 'https://blackxera.store'}"
+
+with TelegramClient("owner_saved", API_ID, API_HASH) as client:
+    while True:
+        orders = requests.get(f"{STORE_API}/api/telegram/pending-orders").json().get("orders", [])
+        for o in orders:
+            msg_ids = [int(x) for x in o.get("messageIds", []) if str(x).isdigit()]
+            if o.get("buyerTarget") and msg_ids:
+                client.forward_messages(o["buyerTarget"], msg_ids, "me")
+                requests.post(f"{STORE_API}/api/telegram/ack-order", json={"orderId": o["orderId"]})
+        time.sleep(5)`;
+
+  return (
+    <div className="min-h-screen bg-black text-zinc-100 flex flex-col">
+      {/* Strict 3-Zone Top Bar */}
+      <header className="sticky top-0 z-40 bg-black/90 backdrop-blur-md border-b border-zinc-800/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => scrollTo('top')}
+            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0"
+          >
+            <RealAppIcon brand="telegram" className="w-7 h-7 shrink-0" />
+            <span className="font-display text-lg font-bold tracking-tight text-zinc-100">
+              {ownerConfig.brandName}
+            </span>
+          </button>
+
+          {/* Zone 2: 4 Single-line Nav Links */}
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-zinc-400">
+            <button
+              type="button"
+              onClick={() => scrollTo('top')}
+              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollTo('apps-guide')}
+              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              Apps Guide
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollTo('auto-delivery')}
+              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              Saved Msg Delivery
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollTo('startup-kit')}
+              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              ₹{price} Startup Kit
+            </button>
+          </nav>
+
+          {/* Zone 3: Single Primary Action */}
+          <button
+            type="button"
+            onClick={() => setCheckoutOpen(true)}
+            className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs sm:text-sm py-2 px-4 rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums"
+          >
+            <span>{unlocked ? 'Kit Unlocked' : `Start for ₹${price}`}</span>
+            <ArrowRight className="w-4 h-4 shrink-0" />
+          </button>
+        </div>
+
+        {/* Compact Mobile Nav Strip */}
+        <div className="md:hidden border-t border-zinc-800/70 px-4 py-1.5 flex items-center justify-between gap-2 overflow-x-auto text-xs text-zinc-400">
+          <button
+            type="button"
+            onClick={() => scrollTo('top')}
+            className="px-2.5 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Overview
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollTo('apps-guide')}
+            className="px-2.5 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Apps Guide
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollTo('auto-delivery')}
+            className="px-2.5 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Saved Msg
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollTo('startup-kit')}
+            className="px-2.5 py-1 text-emerald-400 font-medium whitespace-nowrap shrink-0"
+          >
+            ₹{price} Kit
+          </button>
+        </div>
+      </header>
+
+      <main id="top" className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-12">
+        {/* SECTION 1: PURE BLACK HERO */}
+        <section className="relative overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#050507]">
+          {!heroImgFailed ? (
+            <img
+              src={heroBlackImg}
+              alt="Pitch black obsidian architecture backdrop"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImgFailed(true)}
+              className="absolute inset-0 w-full h-full object-cover opacity-75"
+            />
+          ) : (
+            <div className="absolute inset-0 bg-black" />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-r from-black via-black/90 to-black/50" />
+
+          <div className="relative z-10 px-6 py-10 sm:px-10 sm:py-14 max-w-3xl space-y-6">
+            <div className="text-xs sm:text-sm font-medium text-emerald-400">
+              Only ₹{price} Full Startup · Real &amp; Basic Guide for Every App
+            </div>
+
+            <h1
+              className="font-display font-bold tracking-tight text-zinc-100 leading-[1.08]"
+              style={{ fontSize: 'clamp(2.1rem, 4.5vw, 3.6rem)', textWrap: 'balance' }}
+            >
+              Apna digital selling setup start karein{' '}
+              <span className="text-emerald-400">only ₹{price}</span> me.
+            </h1>
+
+            <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-2xl">
+              Har app ka alag step-by-step system: Telegram real aur panel members add karna, TG account panel (TData/Session/2FA) chalana, Instagram/WhatsApp/YouTube selling, aur Saved Messages se automatic buyer delivery.
+            </p>
+
+            {/* Real Brand App Icons Row */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              {STARTUP_APPS_CATALOG.map((app) => (
+                <button
+                  key={app.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAppId(app.id);
+                    scrollTo('apps-guide');
+                  }}
+                  title={`${app.name} Setup`}
+                  className="inline-flex items-center gap-2 bg-[#0A0B0E]/90 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 px-3 py-2 rounded-xl transition-colors"
+                >
+                  <RealAppIcon brand={app.id} className="w-5 h-5 shrink-0" />
+                  <span className="text-xs font-medium text-zinc-200 whitespace-nowrap">
+                    {app.name}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setCheckoutOpen(true)}
+                className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm py-3 px-6 rounded-xl transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>Buy Full Startup Kit · ₹{price}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollTo('apps-guide')}
+                className="inline-flex items-center justify-center bg-[#0C0D11] hover:bg-zinc-900 border border-zinc-800 text-zinc-100 font-semibold text-sm py-3 px-6 rounded-xl transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>Explore All 8 Apps</span>
+              </button>
+            </div>
+
+            <div className="pt-6 border-t border-zinc-800/80 grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-8 max-w-2xl">
+              <div>
+                <div className="font-display text-2xl font-bold text-zinc-100 tabular-nums">
+                  8 Apps
+                </div>
+                <div className="text-xs text-zinc-400 mt-0.5">Alag-alag guides</div>
+              </div>
+              <div>
+                <div className="font-display text-2xl font-bold text-emerald-400 tabular-nums">
+                  ₹{price}
+                </div>
+                <div className="text-xs text-zinc-400 mt-0.5">Complete startup</div>
+              </div>
+              <div>
+                <div className="font-display text-2xl font-bold text-zinc-100">
+                  Auto TG
+                </div>
+                <div className="text-xs text-zinc-400 mt-0.5">Saved Msg delivery</div>
+              </div>
+              <div>
+                <a
+                  href={ownerConfig.supportTelegram}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-display text-lg sm:text-xl font-bold text-emerald-400 hover:underline block truncate"
+                >
+                  {ownerConfig.ownerHandle}
+                </a>
+                <div className="text-xs text-zinc-400 mt-0.5">Official Owner</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 1B: BEGINNER 4-STEP ROADMAP (ZERO SE INCOME TAK) */}
+        <section aria-label="Beginner Launch Roadmap" className="space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-zinc-800/80 pb-4">
+            <div>
+              <div className="text-xs font-medium text-emerald-400">
+                Bilkul Basic Se Shuru Karein
+              </div>
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-zinc-100 mt-1">
+                Zero Se Apna Selling Business Kaise Chalayein
+              </h2>
+            </div>
+            <span className="text-xs text-zinc-400">
+              No laptop required · Phone se pura setup chalta hai
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              {
+                step: '01. Day 1 · 15 Min Setup',
+                title: `₹${price} Me Full Kit Unlock`,
+                desc: 'Payment karte hi sabhi 8 apps ke guides, Saved Messages delivery script aur storefront files mil jaati hain.',
+                icon: Rocket,
+              },
+              {
+                step: '02. Day 2 · Vault & UPI',
+                title: 'Apna UPI & Bot Connect Karein',
+                desc: 'Apne files Saved Messages / Private Channel me daalein aur apni UPI ID lagakar automatic delivery on karein.',
+                icon: Send,
+              },
+              {
+                step: '03. Day 3–4 · Pehle Buyers',
+                title: 'Real Traffic & Leads Laayein',
+                desc: 'Telegram cross-promo, Instagram 10-sec demo Reels aur WhatsApp Status catalog se roz genuine orders paayein.',
+                icon: UserPlus,
+              },
+              {
+                step: '04. Day 5+ · Daily Margin',
+                title: 'Members, OTP & Panels Sell Karein',
+                desc: 'Panel cost ₹25–₹45 per 1K par kharidkar ₹80–₹150 me sell karein aur har order par seedha profit kamayein.',
+                icon: ShieldCheck,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.step}
+                  className="bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between text-xs text-emerald-400 font-medium">
+                    <span>{item.step}</span>
+                    <Icon className="w-4 h-4 shrink-0" />
+                  </div>
+                  <h3 className="font-display text-base font-bold text-zinc-100">
+                    {item.title}
+                  </h3>
+                  <p className="text-xs text-zinc-400 leading-relaxed">{item.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* SECTION 2: HAR APP KA ALAG SETUP & BASIC/REAL GUIDE */}
+        <section id="apps-guide" className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-800/80 pb-4">
+            <div>
+              <div className="text-xs font-medium text-emerald-400">
+                App-by-App Complete System
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-zinc-100 mt-1">
+                Har App Ka Alag Basic &amp; Panel Setup
+              </h2>
+              <p className="text-sm text-zinc-400 mt-1">
+                Kisi bhi real app icon par click karein aur uska Real tarika, Members/Followers panel tarika, aur Account panel setup samjhein.
+              </p>
+            </div>
+          </div>
+
+          {/* 8 Real App Cards Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+            {STARTUP_APPS_CATALOG.map((app) => {
+              const selected = app.id === selectedAppId;
+              return (
+                <button
+                  key={app.id}
+                  type="button"
+                  onClick={() => setSelectedAppId(app.id)}
+                  className={`flex flex-col items-center text-center gap-2.5 p-4 rounded-2xl border transition-all ${
+                    selected
+                      ? 'bg-[#0C0F0E] border-emerald-500/60'
+                      : 'bg-[#090A0D] border-zinc-800/80 hover:border-zinc-700'
+                  }`}
+                >
+                  <RealAppIcon brand={app.id} className="w-9 h-9 shrink-0" />
+                  <span
+                    className={`text-xs font-semibold whitespace-nowrap ${
+                      selected ? 'text-emerald-400' : 'text-zinc-200'
+                    }`}
+                  >
+                    {app.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active App Dedicated Playbook Workspace */}
+          <div className="bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-6 sm:p-8 space-y-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-5">
+              <div className="flex items-start gap-4">
+                <RealAppIcon brand={activeApp.id} className="w-12 h-12 shrink-0" />
+                <div>
+                  <div className="text-xs text-emerald-400 font-medium">
+                    {activeApp.shortTag}
+                  </div>
+                  <h3 className="font-display text-xl sm:text-2xl font-bold text-zinc-100 mt-0.5">
+                    {activeApp.name} Selling &amp; Setup Guide
+                  </h3>
+                  <p className="text-xs sm:text-sm text-zinc-400 mt-1 max-w-2xl">
+                    {activeApp.summary}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCheckoutOpen(true)}
+                className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-4 rounded-xl whitespace-nowrap shrink-0 self-start"
+              >
+                <span>Get {activeApp.name} + Full Kit · ₹{price}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Playbook Sub-Tabs */}
+            <div className="flex items-center gap-1.5 p-1 bg-black border border-zinc-800 rounded-xl overflow-x-auto">
+              {[
+                { id: 'real' as const, label: 'Real & Basic Tarika', icon: UserPlus },
+                { id: 'panel' as const, label: 'Members / Panel Tarika', icon: Users },
+                { id: 'accounts' as const, label: 'Account & OTP Panel Use', icon: Layers },
+                { id: 'margin' as const, label: 'Margin & API Payload', icon: ShieldCheck },
+              ].map((t) => {
+                const Icon = t.icon;
+                const active = appSubTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setAppSubTab(t.id)}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Playbook Content */}
+            {appSubTab !== 'margin' ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                {(appSubTab === 'real'
+                  ? activeApp.realBasicSteps
+                  : appSubTab === 'panel'
+                  ? activeApp.panelFastSteps
+                  : activeApp.accountPanelSteps
+                ).map((step) => (
+                  <div
+                    key={step.title}
+                    className="bg-black border border-zinc-800/90 rounded-2xl p-5 space-y-2"
+                  >
+                    <h4 className="font-display text-sm sm:text-base font-bold text-zinc-100">
+                      {step.title}
+                    </h4>
+                    <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                      {step.detail}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-6 bg-black border border-zinc-800 rounded-2xl p-5 space-y-4">
+                  <div className="text-sm font-bold text-zinc-100 font-display">
+                    {activeApp.name} Profit Calculator ({activeApp.unitName})
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-zinc-400 mb-1">Quantity</label>
+                      <input
+                        type="number"
+                        min={100}
+                        step={100}
+                        value={calcQty}
+                        onChange={(e) => setCalcQty(Math.max(100, Number(e.target.value)))}
+                        className="w-full bg-[#090A0D] border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-zinc-400 mb-1">Your Cost / 1K</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={calcBuy}
+                        onChange={(e) => setCalcBuy(Math.max(1, Number(e.target.value)))}
+                        className="w-full bg-[#090A0D] border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-zinc-400 mb-1">Sell Rate / 1K</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={calcSell}
+                        onChange={(e) => setCalcSell(Math.max(1, Number(e.target.value)))}
+                        className="w-full bg-[#090A0D] border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3 pt-2 border-t border-zinc-800">
+                    <div>
+                      <div className="text-[11px] text-zinc-500">Cost</div>
+                      <div className="font-display text-lg font-bold text-zinc-200 tabular-nums">
+                        ₹{costTotal}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-zinc-500">Client Pays</div>
+                      <div className="font-display text-lg font-bold text-zinc-100 tabular-nums">
+                        ₹{sellTotal}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-emerald-400">Net Profit</div>
+                      <div className="font-display text-lg font-bold text-emerald-400 tabular-nums">
+                        ₹{profitTotal}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-6 bg-black border border-zinc-800 rounded-2xl p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-zinc-100 font-display">
+                      Real API Request Example ({activeApp.name})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copySnippet('api', activeApp.sampleApiPayload)}
+                      className="inline-flex items-center gap-1 text-xs text-emerald-400"
+                    >
+                      {copiedId === 'api' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedId === 'api' ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                  <pre className="bg-[#090A0D] border border-zinc-800 rounded-xl p-3.5 text-xs font-mono text-emerald-300 overflow-x-auto leading-relaxed">
+                    {activeApp.sampleApiPayload}
+                  </pre>
+                  <div className="text-xs text-zinc-400">
+                    Saved Messages Auto-Delivery IDs mapped for {activeApp.name}:{' '}
+                    <span className="font-mono text-zinc-200">{activeApp.vaultMessageIds}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* SECTION 3: SAVED MESSAGES AUTO-DELIVERY + ₹200 COMPLETE KIT */}
+        <section id="auto-delivery" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-6 sm:p-8 space-y-5">
+            <div className="flex items-center gap-3">
+              <RealAppIcon brand="telegram" className="w-9 h-9 shrink-0" />
+              <div>
+                <div className="text-xs font-medium text-emerald-400">
+                  Automatic Buyer Fulfillment
+                </div>
+                <h2 className="font-display text-xl font-bold text-zinc-100">
+                  Buy Karte Hi Saved Messages Se Auto-Send Kaise Chalta Hai
+                </h2>
+              </div>
+            </div>
+
+            <div className="divide-y divide-zinc-800/80 text-xs sm:text-sm">
+              <div className="py-3.5 space-y-1">
+                <div className="font-semibold text-zinc-100">
+                  Step 1: Apne Files Saved Messages Ya Private Vault Me Rakhein
+                </div>
+                <p className="text-zinc-400 leading-relaxed">
+                  Jo bhi bot code, TData zip, PDF guide ya setup video sell karna hai, use apne Telegram account ke <span className="text-zinc-200">Saved Messages (&ldquo;me&rdquo;)</span> ya ek Private Vault Channel me daal dein.
+                </p>
+              </div>
+              <div className="py-3.5 space-y-1">
+                <div className="font-semibold text-zinc-100">
+                  Step 2: Website Par ₹{price} Payment &rarr; Auto Webhook Trigger
+                </div>
+                <p className="text-zinc-400 leading-relaxed">
+                  Jaise hi buyer apna Telegram Chat ID / @username aur ₹{price} UTR submit karta hai, website backend <span className="font-mono text-emerald-400">/api/telegram/auto-deliver</span> call karke Telegram Bot API ya aapke Saved Messages forwarder ko turant trigger karta hai.
+                </p>
+              </div>
+              <div className="py-3.5 space-y-1">
+                <div className="font-semibold text-zinc-100">
+                  Step 3: Buyer Ke Telegram Par Instant Delivery
+                </div>
+                <p className="text-zinc-400 leading-relaxed">
+                  Agar owner ne Bot Vault on kiya hai to buyer 1-click <span className="text-emerald-400">Claim Files on Telegram</span> link se turant file paa leta hai, ya Python Saved Messages script seedha aapke account se buyer ko forward kar deti hai.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-black border border-zinc-800 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-mono text-zinc-300">saved_delivery.py (Included in ₹{price} Kit)</span>
+                <button
+                  type="button"
+                  onClick={() => copySnippet('savedpy', savedDispatcherSnippet)}
+                  className="inline-flex items-center gap-1 text-emerald-400 font-medium"
+                >
+                  {copiedId === 'savedpy' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedId === 'savedpy' ? 'Copied' : 'Copy Script'}</span>
+                </button>
+              </div>
+              <pre className="text-[11px] font-mono text-zinc-400 overflow-x-auto max-h-40 leading-relaxed">
+                {unlocked
+                  ? savedDispatcherSnippet
+                  : `# Complete Saved Messages forwarder unlocks right here & on Telegram after ₹${price} confirmation.\n${savedDispatcherSnippet.split('\n').slice(0, 6).join('\n')}\n# ...`}
+              </pre>
+            </div>
+          </div>
+
+          {/* Right Card: ₹200 Complete Startup Package & Orders */}
+          <div id="startup-kit" className="lg:col-span-5 bg-[#090A0D] border border-emerald-500/35 rounded-2xl p-6 sm:p-8 flex flex-col justify-between space-y-6">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-emerald-400">
+                  All-In-One Business Pack
+                </span>
+                <span className="font-display text-3xl font-bold text-zinc-100 tabular-nums">
+                  ₹{price}
+                </span>
+              </div>
+
+              <h3 className="font-display text-2xl font-bold text-zinc-100">
+                Complete Seller Startup Bundle
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                Ek baar ₹{price} pay karein aur apna pura digital selling startup aaj hi start karein:
+              </p>
+
+              <ul className="space-y-2.5 text-xs sm:text-sm text-zinc-200">
+                {[
+                  'All 8 Apps Step-by-Step Guide (Telegram, IG, WA, YT, FB, X, Discord, Gmail)',
+                  'Real & Panel Members Adding Blueprint + Anti-Ban Limits',
+                  'TG Account Panel Use Guide (TData, Session JSON, 2FA, Proxy)',
+                  'Saved Messages Auto-Delivery Python Script + Private Vault Setup',
+                  '₹200 UPI QR Checkout + Instant Telegram Claim Link',
+                ].map((line) => (
+                  <li key={line} className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="space-y-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setCheckoutOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm py-3.5 px-6 rounded-xl transition-colors"
+              >
+                <Send className="w-4 h-4" />
+                <span>{unlocked ? 'Buy Another / Re-Send to TG' : `Start Business Now · ₹${price}`}</span>
+              </button>
+
+              {unlocked && orders[0] && (
+                <div className="bg-black border border-zinc-800 rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between text-emerald-400 font-medium">
+                    <span>Latest Order: {orders[0].orderId}</span>
+                    <span>{orders[0].createdAt}</span>
+                  </div>
+                  <div className="text-zinc-300">
+                    Buyer TG: <span className="font-mono">{orders[0].buyerTelegram}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2.5 pt-1">
+                    {orders[0].claimDeepLink && (
+                      <a
+                        href={orders[0].claimDeepLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+                      >
+                        <span>Open Telegram Bot</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const blob = new Blob([savedDispatcherSnippet], {
+                          type: 'text/plain',
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = 'saved_delivery.py';
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Download saved_delivery.py</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 4: CLEAR BEGINNER FAQ (REAL ANSWERS) */}
+        <section aria-label="Common Beginner Questions" className="space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-zinc-800/80 pb-4">
+            <HelpCircle className="w-5 h-5 text-emerald-400 shrink-0" />
+            <div>
+              <h2 className="font-display text-xl font-bold text-zinc-100">
+                Khareedne Se Pehle Sab Sawaalon Ke Saaf Jawaab
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Real clarity taaki koi doubt ya confusion na rahe
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              {
+                q: 'Kya is startup ke liye laptop ya coding aana zaroori hai?',
+                a: 'Bilkul nahi. Mobile phone (Termux/browser) se hi pura TG panel, SMM API aur Saved Messages bot chalaya ja sakta hai. Har step hindi/hinglish me clear likha hai.',
+              },
+              {
+                q: `₹${price} dene ke baad kya koi monthly fee ya hidden charge hai?`,
+                a: `Nahi. ₹${price} ek baar ki complete startup fee hai. Aage jab aap apne clients ke liye SMM panel se followers/members ya OTP kharidenge tab sirf uska wholesale rate lagega.`,
+              },
+              {
+                q: 'Payment karne ke baad mujhe saaman kaise aur kab milega?',
+                a: `UPI (${ownerConfig.upiId}) par ₹${price} pay karke apna UTR submit karte hi sabhi guides & scripts yahan unlock ho jaati hain aur aapke Telegram par automatic forward / Claim Bot link mil jata hai.`,
+              },
+              {
+                q: 'Agar setup karte waqt kahin atak gaye to help kaun karega?',
+                a: `Aapko direct official owner ${ownerConfig.ownerHandle} ka Telegram support milta hai jahan se bot token, vault channel ya panel setup me turant help mil jaati hai.`,
+              },
+            ].map((faq) => (
+              <div
+                key={faq.q}
+                className="bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-5 space-y-2"
+              >
+                <h3 className="font-display text-sm sm:text-base font-bold text-zinc-100">
+                  {faq.q}
+                </h3>
+                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                  {faq.a}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+
+      {/* Clean Quiet Footer */}
+      <footer className="border-t border-zinc-800/80 py-6 px-4 sm:px-6 bg-black">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500">
+          <span>
+            © {new Date().getFullYear()} {ownerConfig.brandName} · Owner {ownerConfig.ownerHandle}
+          </span>
+          <div className="flex items-center gap-5">
+            <a
+              href={ownerConfig.supportTelegram}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 hover:text-emerald-400 transition-colors font-medium text-zinc-300"
+            >
+              <span>DM {ownerConfig.ownerHandle}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href={ownerConfig.channelTelegram}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 hover:text-emerald-400 transition-colors"
+            >
+              <span>Updates</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <button
+              type="button"
+              onClick={() => setOwnerOpen(true)}
+              className="inline-flex items-center gap-1 hover:text-emerald-400 transition-colors font-medium"
+            >
+              <Lock className="w-3 h-3" />
+              <span>Owner Auto-Delivery Setup</span>
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <StartupCheckoutModal
+        isOpen={checkoutOpen}
+        ownerConfig={ownerConfig}
+        selectedAppName={activeApp.name}
+        selectedMessageIds={activeApp.vaultMessageIds}
+        onClose={() => setCheckoutOpen(false)}
+        onOrderCompleted={(receipt) => setOrders((prev) => [receipt, ...prev])}
+      />
+
+      <OwnerDeliveryPanel
+        isOpen={ownerOpen}
+        ownerConfig={ownerConfig}
+        onSave={(updated) => {
+          setOwnerConfig(updated);
+          setOwnerOpen(false);
+        }}
+        onClose={() => setOwnerOpen(false)}
+      />
+    </div>
+  );
+}
+
+export default App;
