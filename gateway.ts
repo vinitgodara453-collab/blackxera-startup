@@ -2,6 +2,7 @@ import express, { Express } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { ImapFlow } from 'imapflow';
 
 const STORE_PATH = process.env.VERCEL
   ? '/tmp/.apihub_store.json'
@@ -52,6 +53,15 @@ export interface StartupAccountRecord {
   createdTimestamp: number;
 }
 
+export interface PaymentAlertRecord {
+  id: string;
+  utr: string;
+  amountInr: number;
+  senderText: string;
+  source: 'webhook' | 'imap';
+  receivedAt: number;
+}
+
 export interface StartupPurchaseRecord {
   orderId: string;
   buyerName: string;
@@ -61,6 +71,8 @@ export interface StartupPurchaseRecord {
   utr: string;
   amountInr: number;
   status: 'verified' | 'pending' | 'revoked';
+  verifiedBy?: 'imap' | 'webhook' | 'admin' | 'none';
+  verificationNote?: string;
   deliveredDirect: boolean;
   claimDeepLink?: string;
   createdAt: string;
@@ -73,6 +85,7 @@ export interface HubStore {
   pendingDeliveries?: PendingTelegramDelivery[];
   startupUsers?: StartupAccountRecord[];
   startupOrders?: StartupPurchaseRecord[];
+  paymentAlerts?: PaymentAlertRecord[];
   settings: {
     brandName: string;
     ownerHandle: string;
@@ -80,6 +93,13 @@ export interface HubStore {
     masterPassword: string;
     maintenanceMode: boolean;
     publicLookupEnabled: boolean;
+    imapEmail?: string;
+    imapAppPassword?: string;
+    webhookSecret?: string;
+    telegramBotToken?: string;
+    telegramBotUsername?: string;
+    telegramVaultChatId?: string;
+    telegramDefaultMsgIds?: string;
   };
 }
 
@@ -89,6 +109,7 @@ const DEFAULT_STORE: HubStore = {
   pendingDeliveries: [],
   startupUsers: [],
   startupOrders: [],
+  paymentAlerts: [],
   settings: {
     brandName: 'BlackXera Startup',
     ownerHandle: '@DEVELOPERxEra',
@@ -96,6 +117,13 @@ const DEFAULT_STORE: HubStore = {
     masterPassword: process.env.ADMIN_PASSWORD || 'admin123',
     maintenanceMode: false,
     publicLookupEnabled: true,
+    imapEmail: process.env.IMAP_EMAIL || '',
+    imapAppPassword: process.env.IMAP_APP_PASSWORD || '',
+    webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || 'bx-pay-2026',
+    telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+    telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME || 'BlackXeraDeliveryBot',
+    telegramVaultChatId: process.env.TELEGRAM_VAULT_CHAT_ID || '-100',
+    telegramDefaultMsgIds: process.env.TELEGRAM_DEFAULT_MSG_IDS || '2,3,4',
   },
 };
 
@@ -142,6 +170,165 @@ function isSafeExternalUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function verifyPaymentViaImap(
+  imapEmail: string,
+  imapAppPassword: string,
+  utr: string,
+  expectedAmount: number
+): Promise<{ matched: boolean; snippet?: string }> {
+  if (!imapEmail || !imapAppPassword || !utr) {
+    return { matched: false };
+  }
+
+  const client = new ImapFlow({
+    host: 'imap.gmail.com',
+    port: 993,
+    secure: true,
+    auth: {
+      user: imapEmail.trim(),
+      pass: imapAppPassword.replace(/\s+/g, ''),
+    },
+    logger: false,
+    connectionTimeout: 7000,
+    greetingTimeout: 7000,
+  });
+
+  try {
+    await client.connect();
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const sinceDate = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      const uids = await client.search({ since: sinceDate }, { uid: true });
+      const recentUids = Array.isArray(uids) ? uids.slice(-35).reverse() : [];
+      const amtStr = String(Math.round(expectedAmount));
+      const amtRegex = new RegExp(`(?:rs\\.?|inr|₹|\\b)${amtStr}(?:\\.00)?\\b`, 'i');
+      const creditHints = /(received|credited|credit|payment|upi|fampay|bhim|gpay|phonepe|paytm)/i;
+
+      for (const uid of recentUids) {
+        const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
+        if (!msg || !('source' in msg) || !msg.source) continue;
+        const rawText = msg.source.toString('utf-8');
+        if (
+          rawText.includes(utr) &&
+          amtRegex.test(rawText) &&
+          creditHints.test(rawText)
+        ) {
+          return {
+            matched: true,
+            snippet: `Gmail alert matched UTR ${utr} for ₹${amtStr}`,
+          };
+        }
+      }
+      return { matched: false };
+    } finally {
+      lock.release();
+    }
+  } catch {
+    return { matched: false };
+  } finally {
+    await client.logout().catch(() => undefined);
+  }
+}
+
+async function dispatchTelegramForVerifiedOrder(
+  store: HubStore,
+  order: StartupPurchaseRecord,
+  botOverrides?: {
+    botToken?: string;
+    botUsername?: string;
+    vaultChatId?: string;
+    messageIds?: string;
+  }
+): Promise<{ deliveredDirect: boolean; claimDeepLink: string }> {
+  const cleanToken = (
+    botOverrides?.botToken ||
+    store.settings.telegramBotToken ||
+    process.env.TELEGRAM_BOT_TOKEN ||
+    ''
+  ).trim();
+  const cleanBotUser = (
+    botOverrides?.botUsername ||
+    store.settings.telegramBotUsername ||
+    process.env.TELEGRAM_BOT_USERNAME ||
+    'BlackXeraDeliveryBot'
+  )
+    .replace(/^@/, '')
+    .trim();
+  const cleanVault = (
+    botOverrides?.vaultChatId ||
+    store.settings.telegramVaultChatId ||
+    process.env.TELEGRAM_VAULT_CHAT_ID ||
+    '-100'
+  ).trim();
+  const rawMsgIds =
+    botOverrides?.messageIds ||
+    store.settings.telegramDefaultMsgIds ||
+    process.env.TELEGRAM_DEFAULT_MSG_IDS ||
+    '2,3,4';
+  const parsedIds = rawMsgIds
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^\d+$/.test(s));
+
+  const claimDeepLink = cleanBotUser
+    ? `https://t.me/${cleanBotUser}?start=${encodeURIComponent(order.orderId)}`
+    : order.claimDeepLink || '';
+
+  const pendingList = Array.isArray(store.pendingDeliveries) ? store.pendingDeliveries : [];
+  const queueEntry: PendingTelegramDelivery = {
+    orderId: order.orderId,
+    productTitle: `${store.settings.brandName} · ${order.appFocus}`,
+    buyerTarget: order.buyerTelegram,
+    vaultChatId: cleanVault,
+    messageIds: parsedIds,
+    credentialText: `Buyer: ${order.buyerName} (${order.buyerGmail}) | UTR: ${order.utr} | ₹${order.amountInr} Approved`,
+    status: 'pending',
+    createdAt: Date.now(),
+  };
+
+  let deliveredDirect = false;
+
+  if (cleanToken && cleanToken.includes(':') && /^-?\d+$/.test(order.buyerTelegram)) {
+    try {
+      const sendRes = await fetch(`https://api.telegram.org/bot${cleanToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: order.buyerTelegram,
+          text: `${store.settings.brandName} · Payment Verified & Kit Unlocked!\nOrder ID: ${order.orderId}\nUTR: ${order.utr}\nAmount: ₹${order.amountInr}`,
+        }),
+      });
+      const sendData = (await sendRes.json()) as { ok?: boolean };
+      if (sendData.ok) {
+        deliveredDirect = true;
+        if (cleanVault && cleanVault !== '-100') {
+          for (const msgId of parsedIds) {
+            await fetch(`https://api.telegram.org/bot${cleanToken}/copyMessage`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: order.buyerTelegram,
+                from_chat_id: cleanVault,
+                message_id: Number(msgId),
+              }),
+            }).catch(() => undefined);
+          }
+        }
+      }
+    } catch {
+      deliveredDirect = false;
+    }
+  }
+
+  queueEntry.status = deliveredDirect ? 'sent' : 'pending';
+  store.pendingDeliveries = [
+    queueEntry,
+    ...pendingList.filter((d) => d.orderId !== order.orderId),
+  ].slice(0, 100);
+
+  return { deliveredDirect, claimDeepLink };
 }
 
 export function registerGatewayRoutes(app: Express): void {
@@ -719,13 +906,97 @@ export function registerGatewayRoutes(app: Express): void {
     });
   });
 
-  app.post('/api/startup/orders', (req, res) => {
-    const body = req.body as Partial<StartupPurchaseRecord>;
+  app.post('/api/startup/orders', async (req, res) => {
+    const body = req.body as Partial<StartupPurchaseRecord> & {
+      botConfig?: {
+        botToken?: string;
+        botUsername?: string;
+        vaultChatId?: string;
+        messageIds?: string;
+      };
+    };
     const cleanGmail = (body.buyerGmail || '').trim().toLowerCase();
-    const cleanUtr = (body.utr || '').trim();
-    if (!cleanGmail || !cleanUtr) {
-      res.status(400).json({ ok: false, error: 'Buyer Gmail and UTR are required.' });
+    const cleanUtr = (body.utr || '').replace(/\s+/g, '');
+    const cleanTg = (body.buyerTelegram || '').trim();
+    const amountInr = Number(body.amountInr) || 200;
+
+    if (!cleanGmail || !/^[a-z0-9._%+-]+@gmail\.com$/.test(cleanGmail)) {
+      res.status(400).json({ ok: false, error: 'Valid @gmail.com address required.' });
       return;
+    }
+    if (!/^\d{12}$/.test(cleanUtr)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Valid 12-digit numeric UPI UTR / Reference number required.',
+      });
+      return;
+    }
+    if (!cleanTg) {
+      res.status(400).json({ ok: false, error: 'Telegram @username or Chat ID required.' });
+      return;
+    }
+
+    const store = readStore();
+    const list = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    const alerts = Array.isArray(store.paymentAlerts) ? store.paymentAlerts : [];
+    const targetOrderId =
+      (body.orderId || '').trim() || `ST-${Math.floor(10000 + Math.random() * 89999)}`;
+
+    // Prevent reusing the same UTR across different orders
+    const duplicateUtr = list.find(
+      (o) =>
+        o.utr === cleanUtr &&
+        o.orderId !== targetOrderId &&
+        o.status !== 'revoked'
+    );
+    if (duplicateUtr) {
+      res.status(409).json({
+        ok: false,
+        error: `Yeh UTR (${cleanUtr}) pehle hi Order ${duplicateUtr.orderId} me use ho chuka hai.`,
+      });
+      return;
+    }
+
+    // Check real payment alerts (phone webhook OR Gmail IMAP FamPay/Bank email)
+    let matchedMethod: 'webhook' | 'imap' | 'none' = 'none';
+    let verificationNote =
+      'Payment verification pending — jab UPI par ₹' +
+      amountInr +
+      ' receive confirm hoga tabhi approve aur auto-deliver hoga.';
+
+    const webhookMatch = alerts.find(
+      (a) => a.utr === cleanUtr && a.amountInr >= amountInr
+    );
+
+    if (webhookMatch) {
+      matchedMethod = webhookMatch.source;
+      verificationNote = `Real UPI credit confirmed (${webhookMatch.source.toUpperCase()} · ₹${webhookMatch.amountInr}).`;
+    } else {
+      const imapEmail = (store.settings.imapEmail || process.env.IMAP_EMAIL || '').trim();
+      const imapPass = (
+        store.settings.imapAppPassword ||
+        process.env.IMAP_APP_PASSWORD ||
+        ''
+      ).trim();
+
+      if (imapEmail && imapPass) {
+        const imapRes = await verifyPaymentViaImap(imapEmail, imapPass, cleanUtr, amountInr);
+        if (imapRes.matched) {
+          matchedMethod = 'imap';
+          verificationNote = imapRes.snippet || 'Gmail bank/FamPay alert verified.';
+          store.paymentAlerts = [
+            {
+              id: `imap-${Date.now()}`,
+              utr: cleanUtr,
+              amountInr,
+              senderText: verificationNote,
+              source: 'imap' as const,
+              receivedAt: Date.now(),
+            },
+            ...alerts,
+          ].slice(0, 150);
+        }
+      }
     }
 
     const nowLabel = new Date().toLocaleString('en-IN', {
@@ -737,26 +1008,194 @@ export function registerGatewayRoutes(app: Express): void {
       hour12: true,
     });
 
+    const isVerified = matchedMethod !== 'none';
+
     const record: StartupPurchaseRecord = {
-      orderId: body.orderId || `ST-${Math.floor(10000 + Math.random() * 89999)}`,
+      orderId: targetOrderId,
       buyerName: (body.buyerName || cleanGmail.split('@')[0]).trim(),
       buyerGmail: cleanGmail,
-      buyerTelegram: (body.buyerTelegram || '').trim(),
+      buyerTelegram: cleanTg,
       appFocus: (body.appFocus || 'Complete 8-App Kit').trim(),
       utr: cleanUtr,
-      amountInr: Number(body.amountInr) || 200,
-      status: 'verified',
-      deliveredDirect: Boolean(body.deliveredDirect),
-      claimDeepLink: body.claimDeepLink,
+      amountInr,
+      status: isVerified ? 'verified' : 'pending',
+      verifiedBy: matchedMethod,
+      verificationNote,
+      deliveredDirect: false,
+      claimDeepLink: undefined,
       createdAt: body.createdAt || nowLabel,
       timestamp: Date.now(),
     };
 
-    const store = readStore();
-    const list = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    if (isVerified) {
+      const delivery = await dispatchTelegramForVerifiedOrder(store, record, body.botConfig);
+      record.deliveredDirect = delivery.deliveredDirect;
+      record.claimDeepLink = delivery.claimDeepLink;
+    }
+
     store.startupOrders = [record, ...list.filter((o) => o.orderId !== record.orderId)];
     writeStore(store);
-    res.json({ ok: true, order: record });
+
+    res.json({
+      ok: true,
+      verified: isVerified,
+      order: record,
+    });
+  });
+
+  app.get('/api/startup/order-status', async (req, res) => {
+    const orderId = String(req.query.orderId || '').trim();
+    if (!orderId) {
+      res.status(400).json({ ok: false, error: 'orderId required' });
+      return;
+    }
+
+    const store = readStore();
+    const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    const alerts = Array.isArray(store.paymentAlerts) ? store.paymentAlerts : [];
+    const target = orders.find((o) => o.orderId === orderId);
+
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Order not found' });
+      return;
+    }
+
+    if (target.status === 'pending') {
+      const alertMatch = alerts.find(
+        (a) => a.utr === target.utr && a.amountInr >= target.amountInr
+      );
+      let verifiedSource: 'webhook' | 'imap' | null = alertMatch ? alertMatch.source : null;
+      let note = alertMatch
+        ? `Payment matched via ${alertMatch.source.toUpperCase()} (UTR ${target.utr}).`
+        : '';
+
+      if (!verifiedSource) {
+        const imapEmail = (store.settings.imapEmail || process.env.IMAP_EMAIL || '').trim();
+        const imapPass = (
+          store.settings.imapAppPassword ||
+          process.env.IMAP_APP_PASSWORD ||
+          ''
+        ).trim();
+        if (imapEmail && imapPass) {
+          const imapRes = await verifyPaymentViaImap(
+            imapEmail,
+            imapPass,
+            target.utr,
+            target.amountInr
+          );
+          if (imapRes.matched) {
+            verifiedSource = 'imap';
+            note = imapRes.snippet || 'Verified via Gmail payment alert.';
+            store.paymentAlerts = [
+              {
+                id: `imap-${Date.now()}`,
+                utr: target.utr,
+                amountInr: target.amountInr,
+                senderText: note,
+                source: 'imap' as const,
+                receivedAt: Date.now(),
+              },
+              ...alerts,
+            ].slice(0, 150);
+          }
+        }
+      }
+
+      if (verifiedSource) {
+        target.status = 'verified';
+        target.verifiedBy = verifiedSource;
+        target.verificationNote = note;
+        const delivery = await dispatchTelegramForVerifiedOrder(store, target);
+        target.deliveredDirect = delivery.deliveredDirect;
+        target.claimDeepLink = delivery.claimDeepLink;
+        store.startupOrders = orders.map((o) => (o.orderId === target.orderId ? target : o));
+        writeStore(store);
+      }
+    }
+
+    res.json({
+      ok: true,
+      order: target,
+    });
+  });
+
+  app.post('/api/startup/payment-webhook', async (req, res) => {
+    const body = (req.body || {}) as {
+      secret?: string;
+      text?: string;
+      message?: string;
+      utr?: string;
+      amount?: number | string;
+    };
+    const querySecret = typeof req.query.secret === 'string' ? req.query.secret : '';
+    const incomingSecret = (body.secret || querySecret || '').trim();
+
+    const store = readStore();
+    const expectedSecret = (
+      store.settings.webhookSecret ||
+      process.env.PAYMENT_WEBHOOK_SECRET ||
+      'bx-pay-2026'
+    ).trim();
+
+    if (!incomingSecret || incomingSecret !== expectedSecret) {
+      res.status(401).json({ ok: false, error: 'Invalid webhook secret' });
+      return;
+    }
+
+    const rawText = String(body.text || body.message || '').trim();
+    const utrMatch = (body.utr || '').replace(/\s+/g, '') || (rawText.match(/\b(\d{12})\b/)?.[1] ?? '');
+    const amtMatch =
+      Number(body.amount) ||
+      Number(rawText.match(/(?:rs\.?|inr|₹)\s*([0-9]+(?:\.[0-9]{1,2})?)/i)?.[1] ?? 0);
+
+    if (!/^\d{12}$/.test(utrMatch)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Could not find a valid 12-digit UTR in notification payload.',
+      });
+      return;
+    }
+
+    const detectedAmount = amtMatch > 0 ? amtMatch : 0;
+    const alerts = Array.isArray(store.paymentAlerts) ? store.paymentAlerts : [];
+    const newAlert: PaymentAlertRecord = {
+      id: `wh-${Date.now()}`,
+      utr: utrMatch,
+      amountInr: detectedAmount,
+      senderText: rawText || `Webhook UTR ${utrMatch} ₹${detectedAmount}`,
+      source: 'webhook',
+      receivedAt: Date.now(),
+    };
+    store.paymentAlerts = [newAlert, ...alerts.filter((a) => a.utr !== utrMatch)].slice(0, 150);
+
+    const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    let approvedOrder: StartupPurchaseRecord | null = null;
+
+    for (const order of orders) {
+      if (
+        order.status === 'pending' &&
+        order.utr === utrMatch &&
+        (detectedAmount === 0 || detectedAmount >= order.amountInr)
+      ) {
+        order.status = 'verified';
+        order.verifiedBy = 'webhook';
+        order.verificationNote = `Real payment webhook verified (UTR ${utrMatch} · ₹${detectedAmount || order.amountInr}).`;
+        const delivery = await dispatchTelegramForVerifiedOrder(store, order);
+        order.deliveredDirect = delivery.deliveredDirect;
+        order.claimDeepLink = delivery.claimDeepLink;
+        approvedOrder = order;
+      }
+    }
+
+    store.startupOrders = orders;
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      recordedUtr: utrMatch,
+      amountInr: detectedAmount,
+      approvedOrderId: approvedOrder?.orderId || null,
+    });
   });
 
   app.post('/api/startup/admin/ledger', (req, res) => {
@@ -778,15 +1217,78 @@ export function registerGatewayRoutes(app: Express): void {
       createdTimestamp: u.createdTimestamp,
     }));
     const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    const alerts = Array.isArray(store.paymentAlerts) ? store.paymentAlerts : [];
 
     res.json({
       ok: true,
       users,
       orders,
+      paymentAlertsCount: alerts.length,
+      paymentConfig: {
+        imapEmail: store.settings.imapEmail || '',
+        hasImapPassword: Boolean(store.settings.imapAppPassword || process.env.IMAP_APP_PASSWORD),
+        webhookSecret: store.settings.webhookSecret || 'bx-pay-2026',
+        telegramBotUsername: store.settings.telegramBotUsername || '',
+        hasBotToken: Boolean(store.settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN),
+        telegramVaultChatId: store.settings.telegramVaultChatId || '-100',
+        telegramDefaultMsgIds: store.settings.telegramDefaultMsgIds || '2,3,4',
+      },
     });
   });
 
-  app.post('/api/startup/admin/order-status', (req, res) => {
+  app.post('/api/startup/admin/payment-config', (req, res) => {
+    const {
+      password,
+      imapEmail,
+      imapAppPassword,
+      webhookSecret,
+      telegramBotToken,
+      telegramBotUsername,
+      telegramVaultChatId,
+      telegramDefaultMsgIds,
+    } = req.body as {
+      password?: string;
+      imapEmail?: string;
+      imapAppPassword?: string;
+      webhookSecret?: string;
+      telegramBotToken?: string;
+      telegramBotUsername?: string;
+      telegramVaultChatId?: string;
+      telegramDefaultMsgIds?: string;
+    };
+
+    const store = readStore();
+    const expected = store.settings.masterPassword || 'admin123';
+    if (typeof password !== 'string' || password.trim() !== expected) {
+      res.status(401).json({ ok: false, error: 'Invalid admin password' });
+      return;
+    }
+
+    if (typeof imapEmail === 'string') store.settings.imapEmail = imapEmail.trim();
+    if (typeof imapAppPassword === 'string' && imapAppPassword.trim()) {
+      store.settings.imapAppPassword = imapAppPassword.trim();
+    }
+    if (typeof webhookSecret === 'string' && webhookSecret.trim()) {
+      store.settings.webhookSecret = webhookSecret.trim();
+    }
+    if (typeof telegramBotToken === 'string' && telegramBotToken.trim()) {
+      store.settings.telegramBotToken = telegramBotToken.trim();
+    }
+    if (typeof telegramBotUsername === 'string') {
+      store.settings.telegramBotUsername = telegramBotUsername.trim();
+    }
+    if (typeof telegramVaultChatId === 'string') {
+      store.settings.telegramVaultChatId = telegramVaultChatId.trim();
+    }
+    if (typeof telegramDefaultMsgIds === 'string') {
+      store.settings.telegramDefaultMsgIds = telegramDefaultMsgIds.trim();
+    }
+
+    writeStore(store);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/startup/admin/order-status', async (req, res) => {
     const { password, orderId, status } = req.body as {
       password?: string;
       orderId?: string;
@@ -804,9 +1306,33 @@ export function registerGatewayRoutes(app: Express): void {
     }
 
     const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
-    store.startupOrders = orders.map((o) =>
-      o.orderId === orderId ? { ...o, status } : o
-    );
+    const updatedOrders: StartupPurchaseRecord[] = [];
+
+    for (const o of orders) {
+      if (o.orderId === orderId) {
+        const next: StartupPurchaseRecord = {
+          ...o,
+          status,
+          verifiedBy: status === 'verified' ? 'admin' : 'none',
+          verificationNote:
+            status === 'verified'
+              ? 'Payment confirmed & approved by Admin.'
+              : status === 'revoked'
+              ? 'Order revoked by Admin (payment not received).'
+              : 'Waiting for payment verification.',
+        };
+        if (status === 'verified') {
+          const delivery = await dispatchTelegramForVerifiedOrder(store, next);
+          next.deliveredDirect = delivery.deliveredDirect;
+          next.claimDeepLink = delivery.claimDeepLink;
+        }
+        updatedOrders.push(next);
+      } else {
+        updatedOrders.push(o);
+      }
+    }
+
+    store.startupOrders = updatedOrders;
     writeStore(store);
     res.json({ ok: true, orders: store.startupOrders });
   });

@@ -49,6 +49,12 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
 
   const [form, setForm] = useState<StartupOwnerConfig>(ownerConfig);
+  const [imapEmail, setImapEmail] = useState('');
+  const [imapAppPassword, setImapAppPassword] = useState('');
+  const [hasImapPassword, setHasImapPassword] = useState(false);
+  const [webhookSecret, setWebhookSecret] = useState('bx-pay-2026');
+  const [savingPayCfg, setSavingPayCfg] = useState(false);
+  const [payCfgMsg, setPayCfgMsg] = useState('');
   const [checkingBot, setCheckingBot] = useState(false);
   const [botResult, setBotResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testTarget, setTestTarget] = useState('');
@@ -141,12 +147,24 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
         error?: string;
         users?: StartupUserSession[];
         orders?: ServerPurchaseOrder[];
+        paymentConfig?: {
+          imapEmail?: string;
+          hasImapPassword?: boolean;
+          webhookSecret?: string;
+        };
       };
       if (!res.ok || !data.ok) {
         return { ok: false, error: data.error || 'Incorrect admin password' };
       }
       setServerUsers(Array.isArray(data.users) ? data.users : []);
       setServerOrders(Array.isArray(data.orders) ? data.orders : []);
+      if (data.paymentConfig) {
+        setImapEmail(data.paymentConfig.imapEmail || '');
+        setHasImapPassword(Boolean(data.paymentConfig.hasImapPassword));
+        if (data.paymentConfig.webhookSecret) {
+          setWebhookSecret(data.paymentConfig.webhookSecret);
+        }
+      }
       return { ok: true };
     } catch {
       return { ok: false, error: 'Failed to load admin ledger from server.' };
@@ -546,6 +564,11 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                                   <div className="font-mono text-[11px] text-zinc-400 mt-0.5">
                                     UTR: {order.utr}
                                   </div>
+                                  {order.status === 'pending' && (
+                                    <div className="text-[10px] text-amber-400 mt-0.5">
+                                      Waiting Payment Check
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-3.5 px-4 align-top text-right">
                                   <div className="inline-flex items-center gap-1 bg-[#0A0B0E] border border-zinc-800 rounded-lg p-1">
@@ -567,7 +590,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                                             isCur ? activeClass : 'text-zinc-400 hover:text-zinc-200'
                                           }`}
                                         >
-                                          {st}
+                                          {st === 'verified' ? 'Approve' : st}
                                         </button>
                                       );
                                     })}
@@ -760,7 +783,20 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
-                      onClick={() => onSave(form)}
+                      onClick={async () => {
+                        await fetch('/api/startup/admin/payment-config', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            password: pin.trim() || ownerConfig.ownerPassword,
+                            telegramBotToken: form.botToken,
+                            telegramBotUsername: form.botUsername,
+                            telegramVaultChatId: form.vaultChatId,
+                            telegramDefaultMsgIds: form.defaultMessageIds,
+                          }),
+                        }).catch(() => undefined);
+                        onSave(form);
+                      }}
                       className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-5 rounded-xl"
                     >
                       Save Owner Settings
@@ -778,6 +814,95 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                       />
                       <span>Verify Bot &amp; Vault Live</span>
                     </button>
+                  </div>
+
+                  {/* Real Payment Auto-Verification (Gmail IMAP + Phone Webhook) */}
+                  <div className="pt-4 border-t border-zinc-800 space-y-3">
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-100">
+                        Automatic Real Payment Verification (Payment Aane Par Hi Approve)
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
+                        Jab tak FamPay/Bank email (IMAP) ya phone notification webhook match na ho, orders <span className="text-amber-400 font-medium">Pending</span> rahenge aur aap yahan Admin Panel me <span className="text-emerald-400 font-medium">Approve</span> dabakar unlock kar sakte hain.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs text-zinc-400 mb-1">
+                          Alert Gmail (IMAP Inbox)
+                        </label>
+                        <input
+                          type="email"
+                          value={imapEmail}
+                          onChange={(e) => setImapEmail(e.target.value)}
+                          placeholder="alerts@gmail.com"
+                          className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-zinc-400 mb-1">
+                          16-Digit Google App Password {hasImapPassword ? '(Saved)' : ''}
+                        </label>
+                        <input
+                          type="password"
+                          value={imapAppPassword}
+                          onChange={(e) => setImapAppPassword(e.target.value)}
+                          placeholder="abcd efgh ijkl mnop"
+                          className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-zinc-400 mb-1">
+                          MacroDroid Webhook Secret
+                        </label>
+                        <input
+                          type="text"
+                          value={webhookSecret}
+                          onChange={(e) => setWebhookSecret(e.target.value)}
+                          className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-[11px] font-mono text-zinc-400 truncate max-w-full">
+                        Webhook URL: {origin}/api/startup/payment-webhook?secret={webhookSecret}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingPayCfg}
+                        onClick={async () => {
+                          setSavingPayCfg(true);
+                          setPayCfgMsg('');
+                          try {
+                            const r = await fetch('/api/startup/admin/payment-config', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                password: pin.trim() || ownerConfig.ownerPassword,
+                                imapEmail,
+                                imapAppPassword,
+                                webhookSecret,
+                              }),
+                            });
+                            const d = (await r.json()) as { ok?: boolean; error?: string };
+                            setPayCfgMsg(
+                              d.ok
+                                ? 'Payment auto-verification settings saved.'
+                                : d.error || 'Failed to save.'
+                            );
+                            if (d.ok && imapAppPassword) setHasImapPassword(true);
+                          } catch {
+                            setPayCfgMsg('Network error.');
+                          } finally {
+                            setSavingPayCfg(false);
+                          }
+                        }}
+                        className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 text-xs font-semibold px-4 py-2 rounded-xl"
+                      >
+                        {savingPayCfg ? 'Saving...' : 'Save Payment Auto-Verify'}
+                      </button>
+                    </div>
+                    {payCfgMsg && <div className="text-xs text-emerald-400">{payCfgMsg}</div>}
                   </div>
 
                   {botResult && (

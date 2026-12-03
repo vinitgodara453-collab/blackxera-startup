@@ -3,12 +3,14 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   ExternalLink,
   HelpCircle,
   Layers,
   Lock,
+  RefreshCw,
   Rocket,
   Send,
   ShieldCheck,
@@ -145,8 +147,43 @@ export function App() {
     }
   };
 
-  const unlocked = orders.length > 0;
+  const verifiedOrders = orders.filter((o) => o.status === 'verified');
+  const pendingOrders = orders.filter((o) => o.status === 'pending');
+  const unlocked = verifiedOrders.length > 0;
   const price = ownerConfig.startupPriceInr || 200;
+  const [checkingPendingId, setCheckingPendingId] = useState<string | null>(null);
+
+  const refreshOrderStatus = async (orderId: string) => {
+    setCheckingPendingId(orderId);
+    try {
+      const res = await fetch(
+        `/api/startup/order-status?orderId=${encodeURIComponent(orderId)}`
+      );
+      const data = (await res.json()) as {
+        ok?: boolean;
+        order?: StartupOrderReceipt;
+      };
+      if (data.ok && data.order) {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.orderId === orderId
+              ? {
+                  ...data.order!,
+                  statusMessage:
+                    data.order!.status === 'verified'
+                      ? 'Payment verified!'
+                      : 'Waiting for payment confirmation.',
+                }
+              : o
+          )
+        );
+      }
+    } catch {
+      // ignore offline
+    } finally {
+      setCheckingPendingId(null);
+    }
+  };
 
   const costTotal = Math.round((calcQty / 1000) * calcBuy * 100) / 100;
   const sellTotal = Math.round((calcQty / 1000) * calcSell * 100) / 100;
@@ -788,19 +825,19 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                 <span>{unlocked ? 'Buy Another / Re-Send to TG' : `Start Business Now · ₹${price}`}</span>
               </button>
 
-              {unlocked && orders[0] && (
-                <div className="bg-black border border-zinc-800 rounded-xl p-3.5 space-y-2 text-xs">
+              {unlocked && verifiedOrders[0] && (
+                <div className="bg-black border border-emerald-500/40 rounded-xl p-3.5 space-y-2 text-xs">
                   <div className="flex items-center justify-between text-emerald-400 font-medium">
-                    <span>Latest Order: {orders[0].orderId}</span>
-                    <span>{orders[0].createdAt}</span>
+                    <span>Verified Order: {verifiedOrders[0].orderId}</span>
+                    <span>{verifiedOrders[0].createdAt}</span>
                   </div>
                   <div className="text-zinc-300">
-                    Buyer TG: <span className="font-mono">{orders[0].buyerTelegram}</span>
+                    Buyer TG: <span className="font-mono">{verifiedOrders[0].buyerTelegram}</span>
                   </div>
                   <div className="flex flex-wrap gap-2.5 pt-1">
-                    {orders[0].claimDeepLink && (
+                    {verifiedOrders[0].claimDeepLink && (
                       <a
-                        href={orders[0].claimDeepLink}
+                        href={verifiedOrders[0].claimDeepLink}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
@@ -828,6 +865,34 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                       <span>Download saved_delivery.py</span>
                     </button>
                   </div>
+                </div>
+              )}
+
+              {!unlocked && pendingOrders[0] && (
+                <div className="bg-black border border-amber-500/35 rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between text-amber-400 font-medium">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Pending Verification: {pendingOrders[0].orderId}</span>
+                    </span>
+                    <span className="font-mono">UTR {pendingOrders[0].utr}</span>
+                  </div>
+                  <p className="text-zinc-400 leading-relaxed">
+                    Payment receive confirm hone par hi kit unlock hogi. Status check karein:
+                  </p>
+                  <button
+                    type="button"
+                    disabled={checkingPendingId === pendingOrders[0].orderId}
+                    onClick={() => refreshOrderStatus(pendingOrders[0].orderId)}
+                    className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        checkingPendingId === pendingOrders[0].orderId ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>Check Payment Approval Now</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -963,6 +1028,11 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
         }}
         onClose={() => setCheckoutOpen(false)}
         onOrderCompleted={(receipt) => setOrders((prev) => [receipt, ...prev])}
+        onOrderUpdated={(updated) =>
+          setOrders((prev) =>
+            prev.map((o) => (o.orderId === updated.orderId ? updated : o))
+          )
+        }
       />
 
       <OwnerDeliveryPanel

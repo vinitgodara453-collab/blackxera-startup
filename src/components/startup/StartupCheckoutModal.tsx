@@ -10,6 +10,9 @@ import {
   ExternalLink,
   ShieldCheck,
   Mail,
+  Clock,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 import { StartupOwnerConfig } from '../../data/startupAppsCatalog';
 import { RealAppIcon } from './RealAppIcons';
@@ -24,6 +27,8 @@ export interface StartupOrderReceipt {
   utr: string;
   amountInr: number;
   status: 'verified' | 'pending' | 'revoked';
+  verifiedBy?: 'imap' | 'webhook' | 'admin' | 'none';
+  verificationNote?: string;
   deliveredDirect: boolean;
   claimDeepLink?: string;
   statusMessage: string;
@@ -40,6 +45,7 @@ interface StartupCheckoutModalProps {
   onRequestGmailLogin?: () => void;
   onClose: () => void;
   onOrderCompleted: (receipt: StartupOrderReceipt) => void;
+  onOrderUpdated?: (receipt: StartupOrderReceipt) => void;
 }
 
 export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
@@ -51,6 +57,7 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
   onRequestGmailLogin,
   onClose,
   onOrderCompleted,
+  onOrderUpdated,
 }) => {
   const [buyerName, setBuyerName] = useState('');
   const [buyerGmail, setBuyerGmail] = useState('');
@@ -59,10 +66,15 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
   const [qrUrl, setQrUrl] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [receipt, setReceipt] = useState<StartupOrderReceipt | null>(null);
 
   const amount = ownerConfig.startupPriceInr || 200;
+
+  const upiUri = `upi://pay?pa=${encodeURIComponent(
+    ownerConfig.upiId
+  )}&pn=${encodeURIComponent(ownerConfig.brandName)}&am=${amount}&cu=INR`;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -75,10 +87,6 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    const upiUri = `upi://pay?pa=${encodeURIComponent(
-      ownerConfig.upiId
-    )}&pn=${encodeURIComponent(ownerConfig.brandName)}&am=${amount}&cu=INR`;
-
     QRCode.toDataURL(upiUri, {
       width: 196,
       margin: 2,
@@ -86,7 +94,49 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
     })
       .then(setQrUrl)
       .catch(() => setQrUrl(''));
-  }, [isOpen, ownerConfig.upiId, ownerConfig.brandName, amount]);
+  }, [isOpen, upiUri]);
+
+  const checkLiveOrderStatus = async (orderId: string, silent = false) => {
+    if (!silent) setCheckingStatus(true);
+    try {
+      const res = await fetch(
+        `/api/startup/order-status?orderId=${encodeURIComponent(orderId)}`
+      );
+      const data = (await res.json()) as {
+        ok?: boolean;
+        order?: StartupOrderReceipt;
+      };
+      if (data.ok && data.order) {
+        const updated: StartupOrderReceipt = {
+          ...data.order,
+          statusMessage:
+            data.order.status === 'verified'
+              ? 'Payment verified! Aapka Startup Kit unlock ho gaya hai aur Telegram delivery ready hai.'
+              : data.order.status === 'revoked'
+              ? 'Payment receive na hone ki wajah se order reject/revoke kiya gaya.'
+              : 'Payment abhi pending hai — jab ₹' +
+                data.order.amountInr +
+                ' UPI account me receive confirm hoga tabhi approve hoga.',
+        };
+        setReceipt(updated);
+        if (onOrderUpdated) onOrderUpdated(updated);
+      }
+    } catch {
+      // ignore transient poll errors
+    } finally {
+      if (!silent) setCheckingStatus(false);
+    }
+  };
+
+  // Auto-poll every 8s while waiting on a pending payment
+  useEffect(() => {
+    if (!isOpen || !receipt || receipt.status !== 'pending') return;
+    const timer = window.setInterval(() => {
+      checkLiveOrderStatus(receipt.orderId, true);
+    }, 8000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, receipt?.orderId, receipt?.status]);
 
   if (!isOpen) return null;
 
@@ -101,15 +151,21 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
     setErrorMsg('');
     const cleanGmail = (currentUser?.gmail || buyerGmail).trim().toLowerCase();
     const cleanTg = buyerTelegram.trim();
-    const cleanUtr = utr.trim();
+    const cleanUtr = utr.replace(/\s+/g, '').trim();
     const cleanName = buyerName.trim() || cleanGmail.split('@')[0] || cleanTg;
 
     if (!/^[a-z0-9._%+-]+@gmail\.com$/.test(cleanGmail)) {
       setErrorMsg('Valid @gmail.com email address zaroori hai.');
       return;
     }
-    if (!cleanTg || cleanUtr.length < 8) {
-      setErrorMsg('Telegram handle aur kam se kam 8 digit UTR daalein.');
+    if (!cleanTg) {
+      setErrorMsg('Apna Telegram @username ya Numeric Chat ID daalein.');
+      return;
+    }
+    if (!/^\d{12}$/.test(cleanUtr)) {
+      setErrorMsg(
+        'Sahi 12-digit numeric UPI UTR / Reference number daalein (e.g. 432198765432).'
+      );
       return;
     }
 
@@ -117,52 +173,6 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
     const orderId = `ST-${Math.floor(10000 + Math.random() * 89999)}`;
     const msgIds = selectedMessageIds || ownerConfig.defaultMessageIds;
     const appFocus = selectedAppName || 'Complete 8-App Kit';
-    const productTitle = `${ownerConfig.brandName} · Full Kit + ${appFocus}`;
-
-    let deliveredDirect = false;
-    let claimDeepLink = ownerConfig.botUsername
-      ? `https://t.me/${ownerConfig.botUsername.replace(/^@/, '')}?start=${orderId}`
-      : '';
-    let statusMessage =
-      'Order confirmed & kit unlocked. Check Telegram delivery link below.';
-
-    try {
-      const res = await fetch('/api/telegram/auto-deliver', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderId,
-          productTitle,
-          botToken: ownerConfig.botToken,
-          botUsername: ownerConfig.botUsername,
-          vaultChatId: ownerConfig.vaultChatId,
-          messageIds: msgIds,
-          buyerTarget: cleanTg,
-          credentialText: `Buyer: ${cleanName} (${cleanGmail}) | UTR: ${cleanUtr} | Full 8-App Selling Kit + Saved Messages Bot Unlocked`,
-        }),
-      });
-      const data = (await res.json()) as {
-        delivered?: boolean;
-        claimDeepLink?: string;
-        queuedForUserbot?: boolean;
-        needsStart?: boolean;
-      };
-      if (data.claimDeepLink) claimDeepLink = data.claimDeepLink;
-      if (data.delivered) {
-        deliveredDirect = true;
-        statusMessage =
-          'Files & setup links automatically sent to your Telegram account.';
-      } else if (data.queuedForUserbot) {
-        statusMessage =
-          'Order queued — owner Saved Messages dispatcher will forward files to your Telegram.';
-      } else if (data.needsStart) {
-        statusMessage =
-          'Click "Claim Files on Telegram" below so our bot can forward all Vault / Saved Messages items immediately.';
-      }
-    } catch {
-      // keep unlocked offline confirmation
-    }
-
     const formattedTime = new Date().toLocaleString('en-IN', {
       day: '2-digit',
       month: 'short',
@@ -172,9 +182,8 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
       hour12: true,
     });
 
-    // Save purchase to server-side Admin Ledger
     try {
-      await fetch('/api/startup/orders', {
+      const res = await fetch('/api/startup/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -185,34 +194,50 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
           appFocus,
           utr: cleanUtr,
           amountInr: amount,
-          deliveredDirect,
-          claimDeepLink,
           createdAt: formattedTime,
+          botConfig: {
+            botToken: ownerConfig.botToken,
+            botUsername: ownerConfig.botUsername,
+            vaultChatId: ownerConfig.vaultChatId,
+            messageIds: msgIds,
+          },
         }),
       });
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        verified?: boolean;
+        error?: string;
+        order?: StartupOrderReceipt;
+      };
+
+      if (!res.ok || !data.ok || !data.order) {
+        setErrorMsg(data.error || 'Order submit nahi ho paya. UTR check karein.');
+        setSubmitting(false);
+        return;
+      }
+
+      const isVerified = data.order.status === 'verified';
+      const done: StartupOrderReceipt = {
+        ...data.order,
+        statusMessage: isVerified
+          ? 'Real ₹' +
+            amount +
+            ' payment verified! Aapka Startup Kit unlock ho gaya hai aur Telegram delivery dispatch ho rahi hai.'
+          : 'UTR submit ho gaya hai, lekin abhi payment receive confirm nahi hua hai. Jab owner ke UPI (' +
+            ownerConfig.upiId +
+            ') par ₹' +
+            amount +
+            ' receive hoga tabhi approve aur unlock hoga.',
+      };
+
+      setReceipt(done);
+      onOrderCompleted(done);
     } catch {
-      // fallback handled by local state
+      setErrorMsg('Server se connection nahi ho paya. Thodi der baad try karein.');
+    } finally {
+      setSubmitting(false);
     }
-
-    const done: StartupOrderReceipt = {
-      orderId,
-      buyerName: cleanName,
-      buyerGmail: cleanGmail,
-      buyerTelegram: cleanTg,
-      appFocus,
-      utr: cleanUtr,
-      amountInr: amount,
-      status: 'verified',
-      deliveredDirect,
-      claimDeepLink,
-      statusMessage,
-      createdAt: formattedTime,
-      timestamp: Date.now(),
-    };
-
-    setReceipt(done);
-    onOrderCompleted(done);
-    setSubmitting(false);
   };
 
   return (
@@ -240,54 +265,123 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
 
         {receipt ? (
           <div className="p-6 space-y-5">
-            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-5 flex items-start gap-3.5">
-              <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <div className="font-display text-base font-bold text-zinc-100">
-                  Startup Kit Unlocked ({receipt.orderId})
-                </div>
-                <p className="text-xs text-zinc-300 leading-relaxed">
-                  {receipt.statusMessage}
-                </p>
-                <div className="text-xs font-mono text-emerald-400 pt-1">
-                  Gmail: {receipt.buyerGmail} · TG: {receipt.buyerTelegram} · Paid ₹{receipt.amountInr} · UTR {receipt.utr}
-                </div>
-                <div className="text-[11px] text-zinc-400">
-                  Recorded at {receipt.createdAt}
+            {receipt.status === 'verified' ? (
+              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-5 flex items-start gap-3.5">
+                <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-display text-base font-bold text-zinc-100">
+                    Payment Verified &amp; Kit Unlocked ({receipt.orderId})
+                  </div>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    {receipt.statusMessage}
+                  </p>
+                  <div className="text-xs font-mono text-emerald-400 pt-1">
+                    Gmail: {receipt.buyerGmail} · TG: {receipt.buyerTelegram} · Paid ₹{receipt.amountInr} · UTR {receipt.utr}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    Verified at {receipt.createdAt}
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : receipt.status === 'revoked' ? (
+              <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-5 flex items-start gap-3.5">
+                <AlertTriangle className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-display text-base font-bold text-zinc-100">
+                    Payment Not Confirmed ({receipt.orderId})
+                  </div>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    {receipt.verificationNote ||
+                      'Is UTR par owner ko payment receive nahi hui, isliye order approve nahi hua.'}
+                  </p>
+                  <div className="text-xs font-mono text-red-300 pt-1">
+                    UTR: {receipt.utr} · Amount: ₹{receipt.amountInr}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-5 flex items-start gap-3.5">
+                <Clock className="w-6 h-6 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1.5">
+                  <div className="font-display text-base font-bold text-zinc-100">
+                    Payment Verification Pending ({receipt.orderId})
+                  </div>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    {receipt.statusMessage}
+                  </p>
+                  <div className="text-xs font-mono text-amber-300 pt-1">
+                    UTR: {receipt.utr} · Expected: ₹{receipt.amountInr} · TG: {receipt.buyerTelegram}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    Auto-checking every 8s — jaise hi payment aayega, turant approve &amp; unlock hoga.
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-3">
-              {receipt.claimDeepLink && (
-                <a
-                  href={receipt.claimDeepLink}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs sm:text-sm py-2.5 px-5 rounded-xl transition-colors"
+              {receipt.status === 'verified' ? (
+                <>
+                  {receipt.claimDeepLink && (
+                    <a
+                      href={receipt.claimDeepLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs sm:text-sm py-2.5 px-5 rounded-xl transition-colors"
+                    >
+                      <Send className="w-4 h-4" />
+                      <span>Claim Files on Telegram</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReceipt(null);
+                      onClose();
+                    }}
+                    className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs sm:text-sm font-medium py-2.5 px-5 rounded-xl"
+                  >
+                    Explore Unlocked Guides
+                  </button>
+                </>
+              ) : receipt.status === 'pending' ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={checkingStatus}
+                    onClick={() => checkLiveOrderStatus(receipt.orderId)}
+                    className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-xs sm:text-sm py-2.5 px-5 rounded-xl transition-colors"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${checkingStatus ? 'animate-spin' : ''}`} />
+                    <span>{checkingStatus ? 'Checking...' : 'Check Payment Status'}</span>
+                  </button>
+                  <a
+                    href={ownerConfig.supportTelegram}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-medium py-2.5 px-4 rounded-xl"
+                  >
+                    <span>Send Screenshot to {ownerConfig.ownerHandle}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setReceipt(null)}
+                  className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs sm:text-sm font-medium py-2.5 px-5 rounded-xl"
                 >
-                  <Send className="w-4 h-4" />
-                  <span>Claim Files on Telegram</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                  Try Another UTR
+                </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setReceipt(null);
-                  onClose();
-                }}
-                className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs sm:text-sm font-medium py-2.5 px-5 rounded-xl"
-              >
-                Explore Unlocked Guides
-              </button>
             </div>
           </div>
         ) : (
           <form onSubmit={handleSubmitOrder} className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6">
             <div className="md:col-span-7 space-y-4">
               <div className="text-xs text-zinc-400 leading-relaxed">
-                Pay <span className="text-emerald-400 font-semibold">₹{amount}</span> once via UPI. Submit your Gmail, Telegram handle/Chat ID &amp; UTR — all 8 app guides, scripts, and Saved Messages files auto-dispatch immediately.
+                QR scan karke exact <span className="text-emerald-400 font-semibold">₹{amount}</span> UPI pay karein. Payment receive verify hone ke baad hi kit approve aur Telegram par deliver hogi.
               </div>
 
               {currentUser ? (
@@ -383,13 +477,15 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
 
               <div>
                 <label className="block text-xs text-zinc-400 mb-1">
-                  12-Digit UPI UTR / Reference Number
+                  Exact 12-Digit UPI UTR / Reference Number
                 </label>
                 <input
                   type="text"
+                  inputMode="numeric"
                   value={utr}
-                  onChange={(e) => setUtr(e.target.value)}
-                  minLength={8}
+                  onChange={(e) => setUtr(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                  minLength={12}
+                  maxLength={12}
                   placeholder="e.g. 432198765432"
                   className="w-full bg-black border border-zinc-800 focus:border-emerald-500 rounded-xl px-3.5 py-2 text-sm font-mono text-zinc-100 focus:outline-none"
                   required
@@ -408,14 +504,14 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                 className="w-full inline-flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-sm py-3 rounded-xl transition-colors"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{submitting ? 'Unlocking & Sending...' : `Confirm ₹${amount} & Auto-Deliver`}</span>
+                <span>{submitting ? 'Verifying Payment...' : `Verify ₹${amount} Payment & Unlock`}</span>
               </button>
             </div>
 
             <div className="md:col-span-5 bg-black border border-zinc-800 rounded-2xl p-5 flex flex-col items-center justify-center text-center space-y-3">
               <div className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
                 <QrCode className="w-4 h-4 text-emerald-400" />
-                <span>Scan with any UPI App</span>
+                <span>Scan &amp; Pay Exact ₹{amount}</span>
               </div>
               {qrUrl ? (
                 <div className="bg-white p-2.5 rounded-xl">
@@ -429,8 +525,15 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
               <div className="font-display text-xl font-bold text-emerald-400 tabular-nums">
                 ₹{amount} Only
               </div>
+              <a
+                href={upiUri}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:underline"
+              >
+                <span>Open UPI App Directly</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
               <div className="text-[11px] text-zinc-400 leading-relaxed">
-                One-time fee · Verified Owner{' '}
+                Approval only after payment confirmation ·{' '}
                 <a
                   href={ownerConfig.supportTelegram}
                   target="_blank"
