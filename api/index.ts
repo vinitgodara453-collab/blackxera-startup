@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 const STORE_PATH = process.env.VERCEL
   ? '/tmp/.apihub_store.json'
@@ -40,10 +41,38 @@ interface PendingTelegramDelivery {
   createdAt: number;
 }
 
+interface StartupAccountRecord {
+  id: string;
+  name: string;
+  gmail: string;
+  telegramId: string;
+  passwordHash: string;
+  joinedAt: string;
+  lastLoginAt: string;
+  createdTimestamp: number;
+}
+
+interface StartupPurchaseRecord {
+  orderId: string;
+  buyerName: string;
+  buyerGmail: string;
+  buyerTelegram: string;
+  appFocus: string;
+  utr: string;
+  amountInr: number;
+  status: 'verified' | 'pending' | 'revoked';
+  deliveredDirect: boolean;
+  claimDeepLink?: string;
+  createdAt: string;
+  timestamp: number;
+}
+
 interface HubStore {
   keys: KeyRecord[];
   customApis: CustomApiRecord[];
   pendingDeliveries?: PendingTelegramDelivery[];
+  startupUsers?: StartupAccountRecord[];
+  startupOrders?: StartupPurchaseRecord[];
   settings: {
     brandName: string;
     ownerHandle: string;
@@ -58,10 +87,12 @@ const DEFAULT_STORE: HubStore = {
   keys: [],
   customApis: [],
   pendingDeliveries: [],
+  startupUsers: [],
+  startupOrders: [],
   settings: {
-    brandName: 'Xera API Hub',
-    ownerHandle: '@BLACKXERA',
-    telegramUrl: 'https://t.me/BLACKXERA',
+    brandName: 'BlackXera Startup',
+    ownerHandle: '@DEVELOPERxEra',
+    telegramUrl: 'https://t.me/DEVELOPERxEra',
     masterPassword: process.env.ADMIN_PASSWORD || 'admin123',
     maintenanceMode: false,
     publicLookupEnabled: true,
@@ -577,6 +608,207 @@ app.post('/api/smm/check', async (req, res) => {
       error: err instanceof Error ? err.message : 'SMM API unreachable',
     });
   }
+});
+
+app.post('/api/startup/auth', (req, res) => {
+  const { mode, name, gmail, telegramId, password } = req.body as {
+    mode?: 'login' | 'register';
+    name?: string;
+    gmail?: string;
+    telegramId?: string;
+    password?: string;
+  };
+
+  const cleanGmail = (gmail || '').trim().toLowerCase();
+  const cleanPass = (password || '').trim();
+  const cleanName = (name || '').trim();
+  const cleanTg = (telegramId || '').trim();
+
+  if (!cleanGmail || !/^[a-z0-9._%+-]+@gmail\.com$/.test(cleanGmail)) {
+    res.status(400).json({
+      ok: false,
+      error: 'Valid @gmail.com address required (e.g. yourname@gmail.com).',
+    });
+    return;
+  }
+  if (cleanPass.length < 4) {
+    res.status(400).json({ ok: false, error: 'Password must be at least 4 characters.' });
+    return;
+  }
+
+  const hash = crypto.createHash('sha256').update(cleanPass).digest('hex');
+  const nowLabel = new Date().toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+
+  const store = readStore();
+  const users = Array.isArray(store.startupUsers) ? store.startupUsers : [];
+  const existing = users.find((u) => u.gmail === cleanGmail);
+
+  if (mode === 'register') {
+    if (existing) {
+      res.status(409).json({
+        ok: false,
+        error: 'Yeh Gmail pehle se registered hai. Sign In par switch karein.',
+      });
+      return;
+    }
+    const created: StartupAccountRecord = {
+      id: `usr-${Date.now()}`,
+      name: cleanName || cleanGmail.split('@')[0],
+      gmail: cleanGmail,
+      telegramId: cleanTg,
+      passwordHash: hash,
+      joinedAt: nowLabel,
+      lastLoginAt: nowLabel,
+      createdTimestamp: Date.now(),
+    };
+    store.startupUsers = [created, ...users];
+    writeStore(store);
+    res.json({
+      ok: true,
+      user: {
+        id: created.id,
+        name: created.name,
+        gmail: created.gmail,
+        telegramId: created.telegramId,
+        joinedAt: created.joinedAt,
+        lastLoginAt: created.lastLoginAt,
+      },
+    });
+    return;
+  }
+
+  if (!existing) {
+    res.status(404).json({
+      ok: false,
+      error: 'Is Gmail se koi account nahi mila. Pehle Create Account karein.',
+    });
+    return;
+  }
+
+  if (existing.passwordHash !== hash) {
+    res.status(401).json({ ok: false, error: 'Galat password hai.' });
+    return;
+  }
+
+  existing.lastLoginAt = nowLabel;
+  if (cleanTg) existing.telegramId = cleanTg;
+  store.startupUsers = users.map((u) => (u.id === existing.id ? existing : u));
+  writeStore(store);
+
+  const allOrders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+  const userOrders = allOrders.filter((o) => o.buyerGmail === cleanGmail);
+
+  res.json({
+    ok: true,
+    user: {
+      id: existing.id,
+      name: existing.name,
+      gmail: existing.gmail,
+      telegramId: existing.telegramId,
+      joinedAt: existing.joinedAt,
+      lastLoginAt: existing.lastLoginAt,
+    },
+    orders: userOrders,
+  });
+});
+
+app.post('/api/startup/orders', (req, res) => {
+  const body = req.body as Partial<StartupPurchaseRecord>;
+  const cleanGmail = (body.buyerGmail || '').trim().toLowerCase();
+  const cleanUtr = (body.utr || '').trim();
+  if (!cleanGmail || !cleanUtr) {
+    res.status(400).json({ ok: false, error: 'Buyer Gmail and UTR are required.' });
+    return;
+  }
+
+  const nowLabel = new Date().toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+
+  const record: StartupPurchaseRecord = {
+    orderId: body.orderId || `ST-${Math.floor(10000 + Math.random() * 89999)}`,
+    buyerName: (body.buyerName || cleanGmail.split('@')[0]).trim(),
+    buyerGmail: cleanGmail,
+    buyerTelegram: (body.buyerTelegram || '').trim(),
+    appFocus: (body.appFocus || 'Complete 8-App Kit').trim(),
+    utr: cleanUtr,
+    amountInr: Number(body.amountInr) || 200,
+    status: 'verified',
+    deliveredDirect: Boolean(body.deliveredDirect),
+    claimDeepLink: body.claimDeepLink,
+    createdAt: body.createdAt || nowLabel,
+    timestamp: Date.now(),
+  };
+
+  const store = readStore();
+  const list = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+  store.startupOrders = [record, ...list.filter((o) => o.orderId !== record.orderId)];
+  writeStore(store);
+  res.json({ ok: true, order: record });
+});
+
+app.post('/api/startup/admin/ledger', (req, res) => {
+  const { password } = req.body as { password?: string };
+  const store = readStore();
+  const expected = store.settings.masterPassword || 'admin123';
+  if (typeof password !== 'string' || password.trim() !== expected) {
+    res.status(401).json({ ok: false, error: 'Invalid admin password' });
+    return;
+  }
+
+  const users = (Array.isArray(store.startupUsers) ? store.startupUsers : []).map((u) => ({
+    id: u.id,
+    name: u.name,
+    gmail: u.gmail,
+    telegramId: u.telegramId,
+    joinedAt: u.joinedAt,
+    lastLoginAt: u.lastLoginAt,
+    createdTimestamp: u.createdTimestamp,
+  }));
+  const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+
+  res.json({
+    ok: true,
+    users,
+    orders,
+  });
+});
+
+app.post('/api/startup/admin/order-status', (req, res) => {
+  const { password, orderId, status } = req.body as {
+    password?: string;
+    orderId?: string;
+    status?: 'verified' | 'pending' | 'revoked';
+  };
+  const store = readStore();
+  const expected = store.settings.masterPassword || 'admin123';
+  if (typeof password !== 'string' || password.trim() !== expected) {
+    res.status(401).json({ ok: false, error: 'Invalid admin password' });
+    return;
+  }
+  if (!orderId || (status !== 'verified' && status !== 'pending' && status !== 'revoked')) {
+    res.status(400).json({ ok: false, error: 'Invalid orderId or status' });
+    return;
+  }
+
+  const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+  store.startupOrders = orders.map((o) =>
+    o.orderId === orderId ? { ...o, status } : o
+  );
+  writeStore(store);
+  res.json({ ok: true, orders: store.startupOrders });
 });
 
 export default app;

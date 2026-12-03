@@ -9,27 +9,35 @@ import {
   CheckCircle2,
   ExternalLink,
   ShieldCheck,
+  Mail,
 } from 'lucide-react';
 import { StartupOwnerConfig } from '../../data/startupAppsCatalog';
 import { RealAppIcon } from './RealAppIcons';
+import { StartupUserSession } from './GmailAuthModal';
 
 export interface StartupOrderReceipt {
   orderId: string;
   buyerName: string;
+  buyerGmail: string;
   buyerTelegram: string;
+  appFocus: string;
   utr: string;
   amountInr: number;
+  status: 'verified' | 'pending' | 'revoked';
   deliveredDirect: boolean;
   claimDeepLink?: string;
   statusMessage: string;
   createdAt: string;
+  timestamp?: number;
 }
 
 interface StartupCheckoutModalProps {
   isOpen: boolean;
   ownerConfig: StartupOwnerConfig;
+  currentUser: StartupUserSession | null;
   selectedAppName?: string;
   selectedMessageIds?: string;
+  onRequestGmailLogin?: () => void;
   onClose: () => void;
   onOrderCompleted: (receipt: StartupOrderReceipt) => void;
 }
@@ -37,20 +45,33 @@ interface StartupCheckoutModalProps {
 export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
   isOpen,
   ownerConfig,
+  currentUser,
   selectedAppName,
   selectedMessageIds,
+  onRequestGmailLogin,
   onClose,
   onOrderCompleted,
 }) => {
   const [buyerName, setBuyerName] = useState('');
+  const [buyerGmail, setBuyerGmail] = useState('');
   const [buyerTelegram, setBuyerTelegram] = useState('');
   const [utr, setUtr] = useState('');
   const [qrUrl, setQrUrl] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [receipt, setReceipt] = useState<StartupOrderReceipt | null>(null);
 
   const amount = ownerConfig.startupPriceInr || 200;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (currentUser) {
+      setBuyerName((prev) => prev || currentUser.name || '');
+      setBuyerGmail(currentUser.gmail || '');
+      setBuyerTelegram((prev) => prev || currentUser.telegramId || '');
+    }
+  }, [isOpen, currentUser]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -77,16 +98,26 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
+    const cleanGmail = (currentUser?.gmail || buyerGmail).trim().toLowerCase();
     const cleanTg = buyerTelegram.trim();
     const cleanUtr = utr.trim();
-    if (!cleanTg || cleanUtr.length < 8) return;
+    const cleanName = buyerName.trim() || cleanGmail.split('@')[0] || cleanTg;
+
+    if (!/^[a-z0-9._%+-]+@gmail\.com$/.test(cleanGmail)) {
+      setErrorMsg('Valid @gmail.com email address zaroori hai.');
+      return;
+    }
+    if (!cleanTg || cleanUtr.length < 8) {
+      setErrorMsg('Telegram handle aur kam se kam 8 digit UTR daalein.');
+      return;
+    }
 
     setSubmitting(true);
     const orderId = `ST-${Math.floor(10000 + Math.random() * 89999)}`;
     const msgIds = selectedMessageIds || ownerConfig.defaultMessageIds;
-    const productTitle = selectedAppName
-      ? `${ownerConfig.brandName} · Full Kit + ${selectedAppName} Setup`
-      : `${ownerConfig.brandName} · Complete 8-App Startup Kit`;
+    const appFocus = selectedAppName || 'Complete 8-App Kit';
+    const productTitle = `${ownerConfig.brandName} · Full Kit + ${appFocus}`;
 
     let deliveredDirect = false;
     let claimDeepLink = ownerConfig.botUsername
@@ -107,7 +138,7 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
           vaultChatId: ownerConfig.vaultChatId,
           messageIds: msgIds,
           buyerTarget: cleanTg,
-          credentialText: `Buyer: ${buyerName.trim() || cleanTg} | UTR: ${cleanUtr} | Full 8-App Selling Kit + Saved Messages Bot Unlocked`,
+          credentialText: `Buyer: ${cleanName} (${cleanGmail}) | UTR: ${cleanUtr} | Full 8-App Selling Kit + Saved Messages Bot Unlocked`,
         }),
       });
       const data = (await res.json()) as {
@@ -132,16 +163,51 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
       // keep unlocked offline confirmation
     }
 
+    const formattedTime = new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+
+    // Save purchase to server-side Admin Ledger
+    try {
+      await fetch('/api/startup/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId,
+          buyerName: cleanName,
+          buyerGmail: cleanGmail,
+          buyerTelegram: cleanTg,
+          appFocus,
+          utr: cleanUtr,
+          amountInr: amount,
+          deliveredDirect,
+          claimDeepLink,
+          createdAt: formattedTime,
+        }),
+      });
+    } catch {
+      // fallback handled by local state
+    }
+
     const done: StartupOrderReceipt = {
       orderId,
-      buyerName: buyerName.trim() || cleanTg,
+      buyerName: cleanName,
+      buyerGmail: cleanGmail,
       buyerTelegram: cleanTg,
+      appFocus,
       utr: cleanUtr,
       amountInr: amount,
+      status: 'verified',
       deliveredDirect,
       claimDeepLink,
       statusMessage,
-      createdAt: new Date().toLocaleTimeString(),
+      createdAt: formattedTime,
+      timestamp: Date.now(),
     };
 
     setReceipt(done);
@@ -184,7 +250,10 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                   {receipt.statusMessage}
                 </p>
                 <div className="text-xs font-mono text-emerald-400 pt-1">
-                  Target TG: {receipt.buyerTelegram} · Paid ₹{receipt.amountInr} · UTR {receipt.utr}
+                  Gmail: {receipt.buyerGmail} · TG: {receipt.buyerTelegram} · Paid ₹{receipt.amountInr} · UTR {receipt.utr}
+                </div>
+                <div className="text-[11px] text-zinc-400">
+                  Recorded at {receipt.createdAt}
                 </div>
               </div>
             </div>
@@ -218,8 +287,56 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
           <form onSubmit={handleSubmitOrder} className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6">
             <div className="md:col-span-7 space-y-4">
               <div className="text-xs text-zinc-400 leading-relaxed">
-                Pay <span className="text-emerald-400 font-semibold">₹{amount}</span> once via UPI. Submit your Telegram handle/Chat ID &amp; UTR — all 8 app guides, scripts, and Saved Messages files auto-dispatch immediately.
+                Pay <span className="text-emerald-400 font-semibold">₹{amount}</span> once via UPI. Submit your Gmail, Telegram handle/Chat ID &amp; UTR — all 8 app guides, scripts, and Saved Messages files auto-dispatch immediately.
               </div>
+
+              {currentUser ? (
+                <div className="bg-black border border-zinc-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-zinc-500">Signed-in Gmail</div>
+                      <div className="text-xs font-mono text-zinc-200 truncate">
+                        {currentUser.gmail}
+                      </div>
+                    </div>
+                  </div>
+                  {onRequestGmailLogin && (
+                    <button
+                      type="button"
+                      onClick={onRequestGmailLogin}
+                      className="text-[11px] text-emerald-400 hover:underline shrink-0"
+                    >
+                      Switch
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs text-zinc-400">
+                      Your Gmail (@gmail.com)
+                    </label>
+                    {onRequestGmailLogin && (
+                      <button
+                        type="button"
+                        onClick={onRequestGmailLogin}
+                        className="text-[11px] text-emerald-400 hover:underline"
+                      >
+                        Sign in first
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="email"
+                    value={buyerGmail}
+                    onChange={(e) => setBuyerGmail(e.target.value)}
+                    placeholder="yourname@gmail.com"
+                    className="w-full bg-black border border-zinc-800 focus:border-emerald-500 rounded-xl px-3.5 py-2 text-sm font-mono text-zinc-100 focus:outline-none"
+                    required
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs text-zinc-400 mb-1">Your Name</label>
@@ -278,6 +395,12 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                   required
                 />
               </div>
+
+              {errorMsg && (
+                <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2">
+                  {errorMsg}
+                </div>
+              )}
 
               <button
                 type="submit"

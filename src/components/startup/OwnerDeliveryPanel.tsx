@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Lock,
   Send,
@@ -9,25 +9,45 @@ import {
   Check,
   Download,
   X,
+  Search,
+  Users,
+  ShoppingBag,
+  Settings,
 } from 'lucide-react';
 import { StartupOwnerConfig } from '../../data/startupAppsCatalog';
+import { ServerPurchaseOrder, StartupUserSession } from './GmailAuthModal';
+import { StartupOrderReceipt } from './StartupCheckoutModal';
 
 interface OwnerDeliveryPanelProps {
   isOpen: boolean;
   ownerConfig: StartupOwnerConfig;
+  localOrders?: StartupOrderReceipt[];
   onSave: (updated: StartupOwnerConfig) => void;
   onClose: () => void;
 }
 
+type AdminTab = 'ledger' | 'users' | 'delivery';
+
 export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   isOpen,
   ownerConfig,
+  localOrders = [],
   onSave,
   onClose,
 }) => {
   const [unlocked, setUnlocked] = useState(false);
   const [pin, setPin] = useState('');
   const [pinError, setPinError] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('ledger');
+  const [serverOrders, setServerOrders] = useState<ServerPurchaseOrder[]>([]);
+  const [serverUsers, setServerUsers] = useState<StartupUserSession[]>([]);
+  const [loadingLedger, setLoadingLedger] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'verified' | 'pending' | 'revoked'>('all');
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
   const [form, setForm] = useState<StartupOwnerConfig>(ownerConfig);
   const [checkingBot, setCheckingBot] = useState(false);
   const [botResult, setBotResult] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -35,9 +55,189 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   const [testResult, setTestResult] = useState<string | null>(null);
   const [copiedPy, setCopiedPy] = useState(false);
 
+  // Merge server ledger with local device orders as a fallback if serverless /tmp resets
+  const combinedOrders = useMemo(() => {
+    const map = new Map<string, ServerPurchaseOrder>();
+    for (const o of serverOrders) {
+      map.set(o.orderId, o);
+    }
+    for (const lo of localOrders) {
+      if (!map.has(lo.orderId)) {
+        map.set(lo.orderId, {
+          orderId: lo.orderId,
+          buyerName: lo.buyerName,
+          buyerGmail: lo.buyerGmail || 'local@gmail.com',
+          buyerTelegram: lo.buyerTelegram,
+          appFocus: lo.appFocus || 'Complete 8-App Kit',
+          utr: lo.utr,
+          amountInr: lo.amountInr,
+          status: lo.status || 'verified',
+          deliveredDirect: lo.deliveredDirect,
+          claimDeepLink: lo.claimDeepLink,
+          createdAt: lo.createdAt,
+          timestamp: lo.timestamp || Date.now(),
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  }, [serverOrders, localOrders]);
+
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return combinedOrders.filter((o) => {
+      if (statusFilter !== 'all' && o.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        o.orderId.toLowerCase().includes(q) ||
+        o.buyerGmail.toLowerCase().includes(q) ||
+        o.buyerName.toLowerCase().includes(q) ||
+        o.buyerTelegram.toLowerCase().includes(q) ||
+        o.utr.toLowerCase().includes(q) ||
+        o.appFocus.toLowerCase().includes(q)
+      );
+    });
+  }, [combinedOrders, searchQuery, statusFilter]);
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return serverUsers.filter((u) => {
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.gmail.toLowerCase().includes(q) ||
+        u.telegramId.toLowerCase().includes(q)
+      );
+    });
+  }, [serverUsers, searchQuery]);
+
+  const totalRevenue = useMemo(
+    () =>
+      combinedOrders
+        .filter((o) => o.status !== 'revoked')
+        .reduce((sum, o) => sum + (Number(o.amountInr) || 0), 0),
+    [combinedOrders]
+  );
+
+  const verifiedCount = useMemo(
+    () => combinedOrders.filter((o) => o.status === 'verified').length,
+    [combinedOrders]
+  );
+
   if (!isOpen) return null;
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://blackxera.store';
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://blackxera.store';
+
+  const fetchAdminLedger = async (adminPin: string) => {
+    setLoadingLedger(true);
+    try {
+      const res = await fetch('/api/startup/admin/ledger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: adminPin }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        users?: StartupUserSession[];
+        orders?: ServerPurchaseOrder[];
+      };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'Incorrect admin password' };
+      }
+      setServerUsers(Array.isArray(data.users) ? data.users : []);
+      setServerOrders(Array.isArray(data.orders) ? data.orders : []);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Failed to load admin ledger from server.' };
+    } finally {
+      setLoadingLedger(false);
+    }
+  };
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPin = pin.trim();
+    setPinError('');
+    setUnlocking(true);
+
+    const serverCheck = await fetchAdminLedger(cleanPin);
+    if (serverCheck.ok || cleanPin === ownerConfig.ownerPassword) {
+      setUnlocked(true);
+      setPinError('');
+    } else {
+      setPinError(serverCheck.error || 'Incorrect admin password (default: admin123).');
+    }
+    setUnlocking(false);
+  };
+
+  const handleUpdateOrderStatus = async (
+    orderId: string,
+    status: 'verified' | 'pending' | 'revoked'
+  ) => {
+    setUpdatingOrderId(orderId);
+    try {
+      const res = await fetch('/api/startup/admin/order-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          password: pin.trim() || ownerConfig.ownerPassword,
+          orderId,
+          status,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; orders?: ServerPurchaseOrder[] };
+      if (data.ok && Array.isArray(data.orders)) {
+        setServerOrders(data.orders);
+      } else {
+        setServerOrders((prev) =>
+          prev.map((o) => (o.orderId === orderId ? { ...o, status } : o))
+        );
+      }
+    } catch {
+      setServerOrders((prev) =>
+        prev.map((o) => (o.orderId === orderId ? { ...o, status } : o))
+      );
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
+
+  const exportCsv = () => {
+    const header = [
+      'Order ID',
+      'Date & Time',
+      'Buyer Name',
+      'Buyer Gmail',
+      'Buyer Telegram',
+      'App / Kit',
+      'UTR',
+      'Amount (INR)',
+      'Status',
+    ];
+    const rows = filteredOrders.map((o) => [
+      o.orderId,
+      o.createdAt,
+      o.buyerName,
+      o.buyerGmail,
+      o.buyerTelegram,
+      o.appFocus,
+      o.utr,
+      String(o.amountInr),
+      o.status,
+    ]);
+    const csv = [header, ...rows]
+      .map((row) => row.map((cell) => `"${String(cell || '').replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `blackxera-buyers-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const pythonScript = `# ${form.brandName} — Auto-Forward Directly From Your Saved Messages
 # Run: pip install telethon requests && python saved_delivery.py
@@ -128,7 +328,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
           vaultChatId: form.vaultChatId,
           messageIds: form.defaultMessageIds,
           buyerTarget: testTarget,
-          credentialText: 'Test dispatch from Owner Auto-Delivery Console.',
+          credentialText: 'Test dispatch from Admin Panel.',
         }),
       });
       const json = await res.json();
@@ -140,262 +340,540 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-3xl bg-[#0A0B0E] border border-zinc-800 rounded-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800">
-          <div className="flex items-center gap-2">
+      <div className="w-full max-w-5xl bg-[#0A0B0E] border border-zinc-800 rounded-2xl overflow-hidden max-h-[92vh] flex flex-col">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800 shrink-0">
+          <div className="flex items-center gap-2.5">
             <Lock className="w-4 h-4 text-emerald-400" />
             <h2 className="font-display text-base font-bold text-zinc-100">
-              Owner Setup &amp; Saved Messages Auto-Delivery
+              Admin Panel · Buyers Ledger &amp; Auto-Delivery
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close owner console"
+            aria-label="Close admin panel"
             className="p-1.5 text-zinc-400 hover:text-zinc-100 rounded-lg hover:bg-zinc-900"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {!unlocked ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (pin.trim() === ownerConfig.ownerPassword) {
-                setUnlocked(true);
-                setPinError('');
-              } else {
-                setPinError('Incorrect owner password (default: admin123).');
-              }
-            }}
-            className="p-8 max-w-sm mx-auto space-y-4"
-          >
-            <p className="text-xs text-zinc-400 text-center">
-              Configure UPI ID, ₹200 price, Bot Token, Vault Channel &amp; Saved Messages script.
-            </p>
-            <input
-              type="password"
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              placeholder="Owner password (admin123)"
-              className="w-full bg-black border border-zinc-800 rounded-xl px-4 py-2.5 text-sm font-mono text-zinc-100"
-              required
-            />
-            {pinError && <p className="text-xs text-red-400">{pinError}</p>}
-            <button
-              type="submit"
-              className="w-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm py-2.5 rounded-xl"
-            >
-              Unlock Owner Setup
-            </button>
-          </form>
-        ) : (
-          <div className="p-6 space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Brand Name</label>
-                <input
-                  type="text"
-                  value={form.brandName}
-                  onChange={(e) => setForm({ ...form, brandName: e.target.value })}
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Owner Username</label>
-                <input
-                  type="text"
-                  value={form.ownerHandle}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const clean = val.replace(/^@/, '').trim();
-                    setForm({
-                      ...form,
-                      ownerHandle: val,
-                      supportTelegram: clean ? `https://t.me/${clean}` : form.supportTelegram,
-                    });
-                  }}
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Owner UPI ID</label>
-                <input
-                  type="text"
-                  value={form.upiId}
-                  onChange={(e) => setForm({ ...form, upiId: e.target.value })}
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Startup Fee (₹)</label>
-                <input
-                  type="number"
-                  min={1}
-                  value={form.startupPriceInr}
-                  onChange={(e) =>
-                    setForm({ ...form, startupPriceInr: Math.max(1, Number(e.target.value)) })
-                  }
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">
-                  Telegram Bot Token (@BotFather)
-                </label>
-                <input
-                  type="password"
-                  value={form.botToken}
-                  onChange={(e) => setForm({ ...form, botToken: e.target.value })}
-                  placeholder="123456:ABC..."
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Bot @Username</label>
-                <input
-                  type="text"
-                  value={form.botUsername}
-                  onChange={(e) => setForm({ ...form, botUsername: e.target.value })}
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">
-                  Vault Channel ID (Forwarded from Saved Messages)
-                </label>
-                <input
-                  type="text"
-                  value={form.vaultChatId}
-                  onChange={(e) => setForm({ ...form, vaultChatId: e.target.value })}
-                  placeholder="-1001234567890"
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">
-                  Default Saved / Vault Message IDs
-                </label>
-                <input
-                  type="text"
-                  value={form.defaultMessageIds}
-                  onChange={(e) => setForm({ ...form, defaultMessageIds: e.target.value })}
-                  placeholder="2,3,4"
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-3">
+        <div className="overflow-y-auto flex-1">
+          {!unlocked ? (
+            <form onSubmit={handleUnlock} className="p-8 max-w-sm mx-auto space-y-4">
+              <p className="text-xs text-zinc-400 text-center leading-relaxed">
+                Admin password daalein aur dekhein kisne kab kharida (Gmail, TG, UTR, Time), users list aur UPI / Auto-Delivery settings manage karein.
+              </p>
+              <input
+                type="password"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                placeholder="Admin password (admin123)"
+                className="w-full bg-black border border-zinc-800 rounded-xl px-4 py-2.5 text-sm font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                required
+              />
+              {pinError && <p className="text-xs text-red-400">{pinError}</p>}
               <button
-                type="button"
-                onClick={() => onSave(form)}
-                className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-5 rounded-xl"
+                type="submit"
+                disabled={unlocking}
+                className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-sm py-2.5 rounded-xl transition-colors"
               >
-                Save Owner Settings
+                {unlocking ? 'Checking...' : 'Unlock Admin Panel'}
               </button>
-              <button
-                type="button"
-                disabled={checkingBot || !form.botToken.trim()}
-                onClick={handleVerifyBot}
-                className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 border border-zinc-700 text-zinc-100 text-xs font-medium py-2.5 px-4 rounded-xl"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${checkingBot ? 'animate-spin' : ''}`} />
-                <span>Verify Bot &amp; Vault Live</span>
-              </button>
-            </div>
-
-            {botResult && (
-              <div
-                className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
-                  botResult.ok
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                    : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                }`}
-              >
-                {botResult.ok ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                )}
-                <span>{botResult.msg}</span>
-              </div>
-            )}
-
-            <div className="pt-3 border-t border-zinc-800 space-y-3">
-              <div className="text-xs font-semibold text-zinc-200">
-                Test Live Auto-Delivery to Any TG Chat ID
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <input
-                  type="text"
-                  value={testTarget}
-                  onChange={(e) => setTestTarget(e.target.value)}
-                  placeholder="Buyer Numeric Chat ID (e.g. 612345678)"
-                  className="flex-1 bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
-                />
-                <button
-                  type="button"
-                  onClick={handleTestDispatch}
-                  className="inline-flex items-center justify-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 text-xs font-semibold px-4 py-2 rounded-xl"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Send Test Files</span>
-                </button>
-              </div>
-              {testResult && (
-                <pre className="bg-black border border-zinc-800 rounded-xl p-3 text-[11px] font-mono text-zinc-300 overflow-x-auto max-h-32">
-                  {testResult}
-                </pre>
-              )}
-            </div>
-
-            <div className="pt-3 border-t border-zinc-800 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-200">
-                  Direct Saved Messages Userbot (`saved_delivery.py`)
-                </span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(pythonScript);
-                      setCopiedPy(true);
-                      window.setTimeout(() => setCopiedPy(false), 1600);
-                    }}
-                    className="inline-flex items-center gap-1 bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs px-3 py-1.5 rounded-lg"
-                  >
-                    {copiedPy ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedPy ? 'Copied' : 'Copy'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const blob = new Blob([pythonScript], { type: 'text/plain' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = 'saved_delivery.py';
-                      a.click();
-                      URL.revokeObjectURL(url);
-                    }}
-                    className="inline-flex items-center gap-1 bg-emerald-500 text-zinc-950 font-semibold text-xs px-3 py-1.5 rounded-lg"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download .py</span>
-                  </button>
+            </form>
+          ) : (
+            <div className="p-6 space-y-6">
+              {/* Top KPI Metrics */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div className="bg-black border border-zinc-800 rounded-2xl p-4">
+                  <div className="text-[11px] text-zinc-400">Total Revenue</div>
+                  <div className="font-display text-2xl font-bold text-emerald-400 tabular-nums mt-1">
+                    ₹{totalRevenue}
+                  </div>
+                </div>
+                <div className="bg-black border border-zinc-800 rounded-2xl p-4">
+                  <div className="text-[11px] text-zinc-400">Total Buyers</div>
+                  <div className="font-display text-2xl font-bold text-zinc-100 tabular-nums mt-1">
+                    {combinedOrders.length}
+                  </div>
+                </div>
+                <div className="bg-black border border-zinc-800 rounded-2xl p-4">
+                  <div className="text-[11px] text-zinc-400">Verified Orders</div>
+                  <div className="font-display text-2xl font-bold text-zinc-100 tabular-nums mt-1">
+                    {verifiedCount}
+                  </div>
+                </div>
+                <div className="bg-black border border-zinc-800 rounded-2xl p-4">
+                  <div className="text-[11px] text-zinc-400">Gmail Accounts</div>
+                  <div className="font-display text-2xl font-bold text-zinc-100 tabular-nums mt-1">
+                    {serverUsers.length}
+                  </div>
                 </div>
               </div>
-              <pre className="bg-black border border-zinc-800 rounded-xl p-3 text-[11px] font-mono text-zinc-400 overflow-x-auto max-h-44">
-                {pythonScript}
-              </pre>
+
+              {/* Admin Tabs */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+                <div className="flex items-center gap-1.5 p-1 bg-black border border-zinc-800 rounded-xl overflow-x-auto">
+                  {[
+                    { id: 'ledger' as const, label: 'Buyers Ledger (Kab-Kab Kharida)', icon: ShoppingBag },
+                    { id: 'users' as const, label: 'Gmail Users', icon: Users },
+                    { id: 'delivery' as const, label: 'UPI & Saved Msg Setup', icon: Settings },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeTab !== 'delivery' && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fetchAdminLedger(pin.trim() || ownerConfig.ownerPassword)}
+                      disabled={loadingLedger}
+                      className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-medium px-3 py-2 rounded-xl"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${loadingLedger ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
+                    {activeTab === 'ledger' && (
+                      <button
+                        type="button"
+                        onClick={exportCsv}
+                        disabled={filteredOrders.length === 0}
+                        className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-zinc-950 text-xs font-semibold px-3 py-2 rounded-xl"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>CSV</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {activeTab === 'ledger' && (
+                <div className="space-y-4">
+                  {/* Search & Status Filter */}
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search Gmail, Name, Telegram, Order ID or UTR..."
+                        className="w-full bg-black border border-zinc-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2 text-xs text-zinc-100 focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1 p-1 bg-black border border-zinc-800 rounded-xl">
+                      {(['all', 'verified', 'pending', 'revoked'] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setStatusFilter(st)}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize whitespace-nowrap ${
+                            statusFilter === st
+                              ? 'bg-zinc-800 text-zinc-100'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Sales & Buyers Table */}
+                  {filteredOrders.length === 0 ? (
+                    <div className="bg-black border border-zinc-800 rounded-2xl p-8 text-center text-xs text-zinc-500">
+                      Abhi tak koi purchase record match nahi hua. Jab koi buyer ₹200 pack kharidega to uska Name, Gmail, Telegram, UTR aur exact Date/Time yahan turant show hoga.
+                    </div>
+                  ) : (
+                    <div className="bg-black border border-zinc-800 rounded-2xl overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-500 bg-[#07080A]">
+                            <tr>
+                              <th className="py-3 px-4 font-medium">Order &amp; Date/Time</th>
+                              <th className="py-3 px-4 font-medium">Buyer &amp; Gmail</th>
+                              <th className="py-3 px-4 font-medium">Telegram</th>
+                              <th className="py-3 px-4 font-medium">Kit / App</th>
+                              <th className="py-3 px-4 font-medium">UTR &amp; Fee</th>
+                              <th className="py-3 px-4 font-medium text-right">Status Control</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-800/80">
+                            {filteredOrders.map((order) => (
+                              <tr key={order.orderId} className="hover:bg-zinc-900/40 transition-colors">
+                                <td className="py-3.5 px-4 align-top">
+                                  <div className="font-mono font-semibold text-zinc-100">
+                                    {order.orderId}
+                                  </div>
+                                  <div className="text-[11px] text-emerald-400 mt-0.5 tabular-nums">
+                                    {order.createdAt}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 align-top">
+                                  <div className="font-medium text-zinc-100">{order.buyerName}</div>
+                                  <div className="font-mono text-[11px] text-zinc-400 mt-0.5">
+                                    {order.buyerGmail}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 align-top font-mono text-zinc-300">
+                                  {order.buyerTelegram || '—'}
+                                </td>
+                                <td className="py-3.5 px-4 align-top text-zinc-300">
+                                  {order.appFocus || 'Complete Kit'}
+                                </td>
+                                <td className="py-3.5 px-4 align-top">
+                                  <div className="font-display font-bold text-zinc-100 tabular-nums">
+                                    ₹{order.amountInr}
+                                  </div>
+                                  <div className="font-mono text-[11px] text-zinc-400 mt-0.5">
+                                    UTR: {order.utr}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 align-top text-right">
+                                  <div className="inline-flex items-center gap-1 bg-[#0A0B0E] border border-zinc-800 rounded-lg p-1">
+                                    {(['verified', 'pending', 'revoked'] as const).map((st) => {
+                                      const isCur = order.status === st;
+                                      const activeClass =
+                                        st === 'verified'
+                                          ? 'bg-emerald-500 text-zinc-950 font-semibold'
+                                          : st === 'pending'
+                                          ? 'bg-amber-400 text-zinc-950 font-semibold'
+                                          : 'bg-red-500 text-white font-semibold';
+                                      return (
+                                        <button
+                                          key={st}
+                                          type="button"
+                                          disabled={updatingOrderId === order.orderId}
+                                          onClick={() => handleUpdateOrderStatus(order.orderId, st)}
+                                          className={`px-2 py-1 text-[11px] rounded capitalize transition-colors ${
+                                            isCur ? activeClass : 'text-zinc-400 hover:text-zinc-200'
+                                          }`}
+                                        >
+                                          {st}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'users' && (
+                <div className="space-y-4">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter registered Gmail users..."
+                      className="w-full bg-black border border-zinc-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2 text-xs text-zinc-100 focus:outline-none"
+                    />
+                  </div>
+
+                  {filteredUsers.length === 0 ? (
+                    <div className="bg-black border border-zinc-800 rounded-2xl p-8 text-center text-xs text-zinc-500">
+                      Abhi koi Gmail account registered nahi hai.
+                    </div>
+                  ) : (
+                    <div className="bg-black border border-zinc-800 rounded-2xl overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-500 bg-[#07080A]">
+                            <tr>
+                              <th className="py-3 px-4 font-medium">Name</th>
+                              <th className="py-3 px-4 font-medium">Gmail Address</th>
+                              <th className="py-3 px-4 font-medium">Telegram</th>
+                              <th className="py-3 px-4 font-medium">Joined At</th>
+                              <th className="py-3 px-4 font-medium">Last Login</th>
+                              <th className="py-3 px-4 font-medium text-right">Purchases</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-800/80">
+                            {filteredUsers.map((usr) => {
+                              const buyCount = combinedOrders.filter(
+                                (o) => o.buyerGmail === usr.gmail
+                              ).length;
+                              return (
+                                <tr key={usr.id} className="hover:bg-zinc-900/40">
+                                  <td className="py-3 px-4 font-medium text-zinc-100">
+                                    {usr.name}
+                                  </td>
+                                  <td className="py-3 px-4 font-mono text-emerald-400">
+                                    {usr.gmail}
+                                  </td>
+                                  <td className="py-3 px-4 font-mono text-zinc-300">
+                                    {usr.telegramId || '—'}
+                                  </td>
+                                  <td className="py-3 px-4 text-zinc-400 tabular-nums">
+                                    {usr.joinedAt}
+                                  </td>
+                                  <td className="py-3 px-4 text-zinc-300 tabular-nums">
+                                    {usr.lastLoginAt}
+                                  </td>
+                                  <td className="py-3 px-4 text-right font-mono font-semibold text-zinc-100 tabular-nums">
+                                    {buyCount}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'delivery' && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">Brand Name</label>
+                      <input
+                        type="text"
+                        value={form.brandName}
+                        onChange={(e) => setForm({ ...form, brandName: e.target.value })}
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">Owner Username</label>
+                      <input
+                        type="text"
+                        value={form.ownerHandle}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const clean = val.replace(/^@/, '').trim();
+                          setForm({
+                            ...form,
+                            ownerHandle: val,
+                            supportTelegram: clean
+                              ? `https://t.me/${clean}`
+                              : form.supportTelegram,
+                          });
+                        }}
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">Owner UPI ID</label>
+                      <input
+                        type="text"
+                        value={form.upiId}
+                        onChange={(e) => setForm({ ...form, upiId: e.target.value })}
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">Startup Fee (₹)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={form.startupPriceInr}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            startupPriceInr: Math.max(1, Number(e.target.value)),
+                          })
+                        }
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Telegram Bot Token (@BotFather)
+                      </label>
+                      <input
+                        type="password"
+                        value={form.botToken}
+                        onChange={(e) => setForm({ ...form, botToken: e.target.value })}
+                        placeholder="123456:ABC..."
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">Bot @Username</label>
+                      <input
+                        type="text"
+                        value={form.botUsername}
+                        onChange={(e) => setForm({ ...form, botUsername: e.target.value })}
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Vault Channel ID (Forwarded from Saved Messages)
+                      </label>
+                      <input
+                        type="text"
+                        value={form.vaultChatId}
+                        onChange={(e) => setForm({ ...form, vaultChatId: e.target.value })}
+                        placeholder="-1001234567890"
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Default Saved / Vault Message IDs
+                      </label>
+                      <input
+                        type="text"
+                        value={form.defaultMessageIds}
+                        onChange={(e) =>
+                          setForm({ ...form, defaultMessageIds: e.target.value })
+                        }
+                        placeholder="2,3,4"
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onSave(form)}
+                      className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-5 rounded-xl"
+                    >
+                      Save Owner Settings
+                    </button>
+                    <button
+                      type="button"
+                      disabled={checkingBot || !form.botToken.trim()}
+                      onClick={handleVerifyBot}
+                      className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 border border-zinc-700 text-zinc-100 text-xs font-medium py-2.5 px-4 rounded-xl"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 text-emerald-400 ${
+                          checkingBot ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>Verify Bot &amp; Vault Live</span>
+                    </button>
+                  </div>
+
+                  {botResult && (
+                    <div
+                      className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
+                        botResult.ok
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                          : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                      }`}
+                    >
+                      {botResult.ok ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{botResult.msg}</span>
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t border-zinc-800 space-y-3">
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Test Live Auto-Delivery to Any TG Chat ID
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        type="text"
+                        value={testTarget}
+                        onChange={(e) => setTestTarget(e.target.value)}
+                        placeholder="Buyer Numeric Chat ID (e.g. 612345678)"
+                        className="flex-1 bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleTestDispatch}
+                        className="inline-flex items-center justify-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 text-xs font-semibold px-4 py-2 rounded-xl"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Send Test Files</span>
+                      </button>
+                    </div>
+                    {testResult && (
+                      <pre className="bg-black border border-zinc-800 rounded-xl p-3 text-[11px] font-mono text-zinc-300 overflow-x-auto max-h-32">
+                        {testResult}
+                      </pre>
+                    )}
+                  </div>
+
+                  <div className="pt-3 border-t border-zinc-800 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-200">
+                        Direct Saved Messages Userbot (saved_delivery.py)
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(pythonScript);
+                            setCopiedPy(true);
+                            window.setTimeout(() => setCopiedPy(false), 1600);
+                          }}
+                          className="inline-flex items-center gap-1 bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs px-3 py-1.5 rounded-lg"
+                        >
+                          {copiedPy ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedPy ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const blob = new Blob([pythonScript], { type: 'text/plain' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = 'saved_delivery.py';
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="inline-flex items-center gap-1 bg-emerald-500 text-zinc-950 font-semibold text-xs px-3 py-1.5 rounded-lg"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download .py</span>
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="bg-black border border-zinc-800 rounded-xl p-3 text-[11px] font-mono text-zinc-400 overflow-x-auto max-h-44">
+                      {pythonScript}
+                    </pre>
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

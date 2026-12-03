@@ -30,11 +30,17 @@ import {
   StartupOrderReceipt,
 } from './components/startup/StartupCheckoutModal';
 import { OwnerDeliveryPanel } from './components/startup/OwnerDeliveryPanel';
+import {
+  GmailAuthModal,
+  ServerPurchaseOrder,
+  StartupUserSession,
+} from './components/startup/GmailAuthModal';
 
 type PlaybookViewTab = 'real' | 'panel' | 'accounts' | 'margin';
 
 const STORAGE_OWNER = 'bx_startup_owner_v2';
 const STORAGE_ORDERS = 'bx_startup_orders_v1';
+const STORAGE_USER = 'bx_startup_gmail_user_v1';
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -52,9 +58,14 @@ export function App() {
   const [orders, setOrders] = useState<StartupOrderReceipt[]>(() =>
     readStorage(STORAGE_ORDERS, [])
   );
+  const [currentUser, setCurrentUser] = useState<StartupUserSession | null>(() =>
+    readStorage<StartupUserSession | null>(STORAGE_USER, null)
+  );
   const [selectedAppId, setSelectedAppId] = useState<AppBrandId>('telegram');
   const [appSubTab, setAppSubTab] = useState<PlaybookViewTab>('real');
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [pendingCheckoutAfterLogin, setPendingCheckoutAfterLogin] = useState(false);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -77,10 +88,62 @@ export function App() {
     try {
       localStorage.setItem(STORAGE_OWNER, JSON.stringify(ownerConfig));
       localStorage.setItem(STORAGE_ORDERS, JSON.stringify(orders));
+      if (currentUser) {
+        localStorage.setItem(STORAGE_USER, JSON.stringify(currentUser));
+      } else {
+        localStorage.removeItem(STORAGE_USER);
+      }
     } catch {
       // ignore storage errors
     }
-  }, [ownerConfig, orders]);
+  }, [ownerConfig, orders, currentUser]);
+
+  const openCheckoutWithGmailCheck = () => {
+    if (!currentUser) {
+      setPendingCheckoutAfterLogin(true);
+      setAuthModalOpen(true);
+      return;
+    }
+    setCheckoutOpen(true);
+  };
+
+  const handleGmailAuthSuccess = (
+    user: StartupUserSession,
+    serverOrders?: ServerPurchaseOrder[]
+  ) => {
+    setCurrentUser(user);
+    if (Array.isArray(serverOrders) && serverOrders.length > 0) {
+      setOrders((prev) => {
+        const map = new Map<string, StartupOrderReceipt>();
+        for (const so of serverOrders) {
+          map.set(so.orderId, {
+            orderId: so.orderId,
+            buyerName: so.buyerName,
+            buyerGmail: so.buyerGmail,
+            buyerTelegram: so.buyerTelegram,
+            appFocus: so.appFocus,
+            utr: so.utr,
+            amountInr: so.amountInr,
+            status: so.status,
+            deliveredDirect: so.deliveredDirect,
+            claimDeepLink: so.claimDeepLink,
+            statusMessage: 'Synced from your Gmail account.',
+            createdAt: so.createdAt,
+            timestamp: so.timestamp,
+          });
+        }
+        for (const lo of prev) {
+          if (!map.has(lo.orderId)) map.set(lo.orderId, lo);
+        }
+        return Array.from(map.values());
+      });
+    }
+    setAuthModalOpen(false);
+    if (pendingCheckoutAfterLogin) {
+      setPendingCheckoutAfterLogin(false);
+      setCheckoutOpen(true);
+    }
+  };
 
   const unlocked = orders.length > 0;
   const price = ownerConfig.startupPriceInr || 200;
@@ -166,15 +229,44 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <button
-            type="button"
-            onClick={() => setCheckoutOpen(true)}
-            className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs sm:text-sm py-2 px-4 rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums"
-          >
-            <span>{unlocked ? 'Kit Unlocked' : `Start for ₹${price}`}</span>
-            <ArrowRight className="w-4 h-4 shrink-0" />
-          </button>
+          {/* Zone 3: Account + Single Primary Action */}
+          <div className="flex items-center gap-3 shrink-0">
+            {currentUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingCheckoutAfterLogin(false);
+                  setAuthModalOpen(true);
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-emerald-400 transition-colors whitespace-nowrap"
+                title={currentUser.gmail}
+              >
+                <RealAppIcon brand="gmail" className="w-4 h-4 shrink-0" />
+                <span className="max-w-[110px] truncate">{currentUser.gmail.split('@')[0]}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!currentUser) {
+                  setPendingCheckoutAfterLogin(false);
+                  setAuthModalOpen(true);
+                } else {
+                  setCheckoutOpen(true);
+                }
+              }}
+              className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs sm:text-sm py-2 px-4 rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums"
+            >
+              <span>
+                {!currentUser
+                  ? 'Gmail Sign In'
+                  : unlocked
+                  ? 'Kit Unlocked'
+                  : `Start for ₹${price}`}
+              </span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
+          </div>
         </div>
 
         {/* Compact Mobile Nav Strip */}
@@ -267,7 +359,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
-                onClick={() => setCheckoutOpen(true)}
+                onClick={openCheckoutWithGmailCheck}
                 className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm py-3 px-6 rounded-xl transition-colors whitespace-nowrap shrink-0"
               >
                 <span>Buy Full Startup Kit · ₹{price}</span>
@@ -443,7 +535,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
 
               <button
                 type="button"
-                onClick={() => setCheckoutOpen(true)}
+                onClick={openCheckoutWithGmailCheck}
                 className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-4 rounded-xl whitespace-nowrap shrink-0 self-start"
               >
                 <span>Get {activeApp.name} + Full Kit · ₹{price}</span>
@@ -689,7 +781,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             <div className="space-y-3 pt-2">
               <button
                 type="button"
-                onClick={() => setCheckoutOpen(true)}
+                onClick={openCheckoutWithGmailCheck}
                 className="w-full inline-flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm py-3.5 px-6 rounded-xl transition-colors"
               >
                 <Send className="w-4 h-4" />
@@ -818,21 +910,57 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             </a>
             <button
               type="button"
-              onClick={() => setOwnerOpen(true)}
-              className="inline-flex items-center gap-1 hover:text-emerald-400 transition-colors font-medium"
+              onClick={() => {
+                setPendingCheckoutAfterLogin(false);
+                setAuthModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1 hover:text-emerald-400 transition-colors"
             >
-              <Lock className="w-3 h-3" />
-              <span>Owner Auto-Delivery Setup</span>
+              <RealAppIcon brand="gmail" className="w-3.5 h-3.5" />
+              <span>{currentUser ? currentUser.gmail : 'Gmail Login'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOwnerOpen(true)}
+              className="inline-flex items-center gap-1 hover:text-emerald-400 transition-colors font-medium text-zinc-200"
+            >
+              <Lock className="w-3 h-3 text-emerald-400" />
+              <span>Admin Panel (Sales &amp; Delivery)</span>
             </button>
           </div>
         </div>
       </footer>
 
+      <GmailAuthModal
+        isOpen={authModalOpen}
+        currentUser={currentUser}
+        pendingCheckoutAfterLogin={pendingCheckoutAfterLogin}
+        onAuthSuccess={handleGmailAuthSuccess}
+        onLogout={() => {
+          setCurrentUser(null);
+          setAuthModalOpen(false);
+        }}
+        onProceedToCheckout={() => {
+          setAuthModalOpen(false);
+          setCheckoutOpen(true);
+        }}
+        onClose={() => {
+          setPendingCheckoutAfterLogin(false);
+          setAuthModalOpen(false);
+        }}
+      />
+
       <StartupCheckoutModal
         isOpen={checkoutOpen}
         ownerConfig={ownerConfig}
+        currentUser={currentUser}
         selectedAppName={activeApp.name}
         selectedMessageIds={activeApp.vaultMessageIds}
+        onRequestGmailLogin={() => {
+          setCheckoutOpen(false);
+          setPendingCheckoutAfterLogin(true);
+          setAuthModalOpen(true);
+        }}
         onClose={() => setCheckoutOpen(false)}
         onOrderCompleted={(receipt) => setOrders((prev) => [receipt, ...prev])}
       />
@@ -840,6 +968,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
       <OwnerDeliveryPanel
         isOpen={ownerOpen}
         ownerConfig={ownerConfig}
+        localOrders={orders}
         onSave={(updated) => {
           setOwnerConfig(updated);
           setOwnerOpen(false);
