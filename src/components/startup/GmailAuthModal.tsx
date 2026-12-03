@@ -17,6 +17,7 @@ export interface StartupUserSession {
   telegramId: string;
   joinedAt: string;
   lastLoginAt: string;
+  isAdmin?: boolean;
 }
 
 export interface ServerPurchaseOrder {

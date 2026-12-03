@@ -14,6 +14,9 @@ import {
   ShoppingBag,
   Settings,
 } from 'lucide-react';
+import {
+  isOwnerAdminGmail,
+} from '../../data/startupPanelsCatalog';
 import { StartupOwnerConfig } from '../../data/startupAppsCatalog';
 import { ServerPurchaseOrder, StartupUserSession } from './GmailAuthModal';
 import { StartupOrderReceipt } from './StartupCheckoutModal';
@@ -21,6 +24,7 @@ import { StartupOrderReceipt } from './StartupCheckoutModal';
 interface OwnerDeliveryPanelProps {
   isOpen: boolean;
   ownerConfig: StartupOwnerConfig;
+  currentUserGmail?: string | null;
   localOrders?: StartupOrderReceipt[];
   onSave: (updated: StartupOwnerConfig) => void;
   onClose: () => void;
@@ -31,6 +35,7 @@ type AdminTab = 'ledger' | 'users' | 'delivery';
 export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   isOpen,
   ownerConfig,
+  currentUserGmail,
   localOrders = [],
   onSave,
   onClose,
@@ -129,7 +134,7 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
     [combinedOrders]
   );
 
-  if (!isOpen) return null;
+  if (!isOpen || !isOwnerAdminGmail(currentUserGmail)) return null;
 
   const origin =
     typeof window !== 'undefined' ? window.location.origin : 'https://blackxera.store';
@@ -140,7 +145,10 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
       const res = await fetch('/api/startup/admin/ledger', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: adminPin }),
+        body: JSON.stringify({
+          password: adminPin,
+          adminGmail: currentUserGmail,
+        }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -200,6 +208,7 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           password: pin.trim() || ownerConfig.ownerPassword,
+          adminGmail: currentUserGmail,
           orderId,
           status,
         }),
@@ -789,6 +798,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                           headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify({
                             password: pin.trim() || ownerConfig.ownerPassword,
+                            adminGmail: currentUserGmail,
                             telegramBotToken: form.botToken,
                             telegramBotUsername: form.botUsername,
                             telegramVaultChatId: form.vaultChatId,
@@ -879,6 +889,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({
                                 password: pin.trim() || ownerConfig.ownerPassword,
+                                adminGmail: currentUserGmail,
                                 imapEmail,
                                 imapAppPassword,
                                 webhookSecret,

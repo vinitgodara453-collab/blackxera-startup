@@ -232,6 +232,46 @@ async function verifyPaymentViaImap(
   }
 }
 
+const OWNER_ADMIN_EMAILS = new Set(
+  [
+    'vinitgodara453@gmail.com',
+    'bajranggodara930@gmail.com',
+    ...(process.env.OWNER_ADMIN_EMAILS || '').split(','),
+  ]
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+function isOwnerAdminEmail(gmail?: string): boolean {
+  if (!gmail) return false;
+  return OWNER_ADMIN_EMAILS.has(gmail.trim().toLowerCase());
+}
+
+function buildTelegramFullKitText(store: HubStore, order: StartupPurchaseRecord): string {
+  return [
+    `${store.settings.brandName} · Complete Startup Pack (Order ${order.orderId})`,
+    `Buyer: ${order.buyerName} (${order.buyerGmail})`,
+    `Telegram: ${order.buyerTelegram} | Paid: ₹${order.amountInr} | UTR: ${order.utr}`,
+    ``,
+    `1) BEST & SASTE REAL PANELS (NO FAKE SCAMS):`,
+    `- SMM Members/Followers Panel (₹22–₹45 / 1K): Always pick live API v2 panels (/api/v2 with Refill 30D/60D Non-Drop). Test ₹50–₹100 first on your own channel before selling. Avoid Telegram DM prepay scam channels.`,
+    `- All-App OTP Panel (₹8–₹35 / OTP): Use SMS-Activate / 5SIM / GrizzlySMS style panels with Auto-Refund if SMS does not arrive in 10 mins. Set 2-Step PIN right after login.`,
+    `- TG Account Panel (₹22–₹85 / ID): Buy TData (PC) or .session+.json (Telethon) verified via @SpamBot ("Good news, no limits"). Terminate old sessions & set your own 2FA password.`,
+    ``,
+    `2) HAR APP KA BASIC SETUP:`,
+    `- Telegram: Aged IDs (15–20 invites/day, 60s gap) + Force-Join Bot + Non-Drop Drip-Feed.`,
+    `- Instagram: 7–12s hook Reels + Story DM keyword + Public Profile Refill followers.`,
+    `- WhatsApp: Fresh +91/+62 OTP + 2FA PIN + 48h warm-up before Status/Catalog.`,
+    `- YT / FB / X / Discord / Gmail: Aged Gmail + 16-digit App Password for UPI alerts.`,
+    ``,
+    `3) SAVED MESSAGES AUTO-DELIVERY SETUP:`,
+    `- Store all your files/ZIPs in Telegram Saved Messages ("me") or Private Vault Channel.`,
+    `- Run saved_delivery.py (Telethon) on phone Termux or PC — auto-forwards kit to buyers on verified orders.`,
+    ``,
+    `Official Owner Support: ${store.settings.ownerHandle || '@DEVELOPERxEra'}`,
+  ].join('\n');
+}
+
 async function dispatchTelegramForVerifiedOrder(
   store: HubStore,
   order: StartupPurchaseRecord,
@@ -276,6 +316,7 @@ async function dispatchTelegramForVerifiedOrder(
     ? `https://t.me/${cleanBotUser}?start=${encodeURIComponent(order.orderId)}`
     : order.claimDeepLink || '';
 
+  const fullKitText = buildTelegramFullKitText(store, order);
   const pendingList = Array.isArray(store.pendingDeliveries) ? store.pendingDeliveries : [];
   const queueEntry: PendingTelegramDelivery = {
     orderId: order.orderId,
@@ -283,7 +324,7 @@ async function dispatchTelegramForVerifiedOrder(
     buyerTarget: order.buyerTelegram,
     vaultChatId: cleanVault,
     messageIds: parsedIds,
-    credentialText: `Buyer: ${order.buyerName} (${order.buyerGmail}) | UTR: ${order.utr} | ₹${order.amountInr} Approved`,
+    credentialText: fullKitText,
     status: 'pending',
     createdAt: Date.now(),
   };
@@ -297,7 +338,7 @@ async function dispatchTelegramForVerifiedOrder(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: order.buyerTelegram,
-          text: `${store.settings.brandName} · Payment Verified & Kit Unlocked!\nOrder ID: ${order.orderId}\nUTR: ${order.utr}\nAmount: ₹${order.amountInr}`,
+          text: fullKitText,
         }),
       });
       const sendData = (await sendRes.json()) as { ok?: boolean };
@@ -866,6 +907,7 @@ app.post('/api/startup/auth', (req, res) => {
         telegramId: created.telegramId,
         joinedAt: created.joinedAt,
         lastLoginAt: created.lastLoginAt,
+        isAdmin: isOwnerAdminEmail(created.gmail),
       },
     });
     return;
@@ -901,6 +943,7 @@ app.post('/api/startup/auth', (req, res) => {
       telegramId: existing.telegramId,
       joinedAt: existing.joinedAt,
       lastLoginAt: existing.lastLoginAt,
+      isAdmin: isOwnerAdminEmail(existing.gmail),
     },
     orders: userOrders,
   });
@@ -1197,7 +1240,17 @@ app.post('/api/startup/payment-webhook', async (req, res) => {
 });
 
 app.post('/api/startup/admin/ledger', (req, res) => {
-  const { password } = req.body as { password?: string };
+  const { password, adminGmail } = req.body as {
+    password?: string;
+    adminGmail?: string;
+  };
+  if (!isOwnerAdminEmail(adminGmail)) {
+    res.status(403).json({
+      ok: false,
+      error: 'Access Denied: Sirf owner Gmail hi Admin Panel khol sakta hai.',
+    });
+    return;
+  }
   const store = readStore();
   const expected = store.settings.masterPassword || 'admin123';
   if (typeof password !== 'string' || password.trim() !== expected) {
@@ -1237,6 +1290,7 @@ app.post('/api/startup/admin/ledger', (req, res) => {
 app.post('/api/startup/admin/payment-config', (req, res) => {
   const {
     password,
+    adminGmail,
     imapEmail,
     imapAppPassword,
     webhookSecret,
@@ -1246,6 +1300,7 @@ app.post('/api/startup/admin/payment-config', (req, res) => {
     telegramDefaultMsgIds,
   } = req.body as {
     password?: string;
+    adminGmail?: string;
     imapEmail?: string;
     imapAppPassword?: string;
     webhookSecret?: string;
@@ -1255,6 +1310,13 @@ app.post('/api/startup/admin/payment-config', (req, res) => {
     telegramDefaultMsgIds?: string;
   };
 
+  if (!isOwnerAdminEmail(adminGmail)) {
+    res.status(403).json({
+      ok: false,
+      error: 'Access Denied: Sirf owner Gmail hi settings update kar sakta hai.',
+    });
+    return;
+  }
   const store = readStore();
   const expected = store.settings.masterPassword || 'admin123';
   if (typeof password !== 'string' || password.trim() !== expected) {
@@ -1287,11 +1349,19 @@ app.post('/api/startup/admin/payment-config', (req, res) => {
 });
 
 app.post('/api/startup/admin/order-status', async (req, res) => {
-  const { password, orderId, status } = req.body as {
+  const { password, adminGmail, orderId, status } = req.body as {
     password?: string;
+    adminGmail?: string;
     orderId?: string;
     status?: 'verified' | 'pending' | 'revoked';
   };
+  if (!isOwnerAdminEmail(adminGmail)) {
+    res.status(403).json({
+      ok: false,
+      error: 'Access Denied: Sirf owner Gmail hi orders approve kar sakta hai.',
+    });
+    return;
+  }
   const store = readStore();
   const expected = store.settings.masterPassword || 'admin123';
   if (typeof password !== 'string' || password.trim() !== expected) {

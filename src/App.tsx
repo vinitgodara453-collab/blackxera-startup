@@ -28,6 +28,11 @@ import {
   StartupOwnerConfig,
 } from './data/startupAppsCatalog';
 import {
+  STARTUP_PANELS_CATALOG,
+  buildCompleteStartupTelegramText,
+  isOwnerAdminGmail,
+} from './data/startupPanelsCatalog';
+import {
   StartupCheckoutModal,
   StartupOrderReceipt,
 } from './components/startup/StartupCheckoutModal';
@@ -150,6 +155,9 @@ export function App() {
   const verifiedOrders = orders.filter((o) => o.status === 'verified');
   const pendingOrders = orders.filter((o) => o.status === 'pending');
   const unlocked = verifiedOrders.length > 0;
+  const isOwnerAdmin = Boolean(
+    currentUser && (currentUser.isAdmin || isOwnerAdminGmail(currentUser.gmail))
+  );
   const price = ownerConfig.startupPriceInr || 200;
   const [checkingPendingId, setCheckingPendingId] = useState<string | null>(null);
 
@@ -252,18 +260,27 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             </button>
             <button
               type="button"
+              onClick={() => scrollTo('panels-guide')}
+              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              Best Panels
+            </button>
+            <button
+              type="button"
               onClick={() => scrollTo('auto-delivery')}
               className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
             >
               Saved Msg Delivery
             </button>
-            <button
-              type="button"
-              onClick={() => setOwnerOpen(true)}
-              className="hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
-            >
-              Admin Panel
-            </button>
+            {isOwnerAdmin && (
+              <button
+                type="button"
+                onClick={() => setOwnerOpen(true)}
+                className="hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0 text-emerald-400"
+              >
+                Admin Panel
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: Account + Single Primary Action */}
@@ -317,18 +334,27 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           </button>
           <button
             type="button"
+            onClick={() => scrollTo('panels-guide')}
+            className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Best Panels
+          </button>
+          <button
+            type="button"
             onClick={() => scrollTo('auto-delivery')}
             className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
           >
             Saved Msg
           </button>
-          <button
-            type="button"
-            onClick={() => setOwnerOpen(true)}
-            className="px-2 py-1 text-zinc-200 hover:text-emerald-400 font-medium whitespace-nowrap shrink-0"
-          >
-            Admin Panel
-          </button>
+          {isOwnerAdmin && (
+            <button
+              type="button"
+              onClick={() => setOwnerOpen(true)}
+              className="px-2 py-1 text-emerald-400 font-medium whitespace-nowrap shrink-0"
+            >
+              Admin Panel
+            </button>
+          )}
           {currentUser && (
             <button
               type="button"
@@ -336,7 +362,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                 setPendingCheckoutAfterLogin(false);
                 setAuthModalOpen(true);
               }}
-              className="inline-flex items-center gap-1 px-2 py-1 text-emerald-400 font-medium whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-1 text-zinc-200 font-medium whitespace-nowrap shrink-0"
             >
               <RealAppIcon brand="gmail" className="w-3.5 h-3.5 shrink-0" />
               <span className="max-w-[90px] truncate">{currentUser.gmail.split('@')[0]}</span>
@@ -724,6 +750,86 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           </div>
         </section>
 
+        {/* SECTION 2B: BEST & SASTE REAL PANELS GUIDE (NO FAKE SCAMS) */}
+        <section id="panels-guide" className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 border-b border-zinc-800/80 pb-4">
+            <div>
+              <div className="text-xs font-medium text-emerald-400">
+                100% Real &amp; Wholesale Panels · Koi Fake Panel Nahi
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-zinc-100 mt-1">
+                Sare Best &amp; Saste Panels Ka Basic Samjhauta
+              </h2>
+              <p className="text-xs sm:text-sm text-zinc-400 mt-1 max-w-3xl">
+                Har panel category ka real sasta rate, sahi use karne ka basic tarika aur fake scam panels pehchanne ke rules.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {STARTUP_PANELS_CATALOG.map((panel) => (
+              <div
+                key={panel.id}
+                className="bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-6 space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-zinc-800/80 pb-3.5">
+                  <div>
+                    <div className="text-xs font-medium text-emerald-400">
+                      {panel.badge}
+                    </div>
+                    <h3 className="font-display text-base sm:text-lg font-bold text-zinc-100 mt-0.5">
+                      {panel.name}
+                    </h3>
+                  </div>
+                  <div className="font-display text-xs sm:text-sm font-bold text-zinc-100 bg-black border border-zinc-800 px-3 py-1.5 rounded-xl whitespace-nowrap shrink-0 tabular-nums">
+                    {panel.priceRange}
+                  </div>
+                </div>
+
+                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                  {panel.summary}
+                </p>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold text-zinc-200">
+                    Real &amp; Saste Panel Ki Pehchan:
+                  </div>
+                  <ul className="space-y-1 text-xs text-zinc-300">
+                    {panel.trustedCriteria.map((item) => (
+                      <li key={item} className="flex items-start gap-2">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="bg-black border border-zinc-800/90 rounded-xl p-3.5 space-y-1.5">
+                  <div className="text-xs font-semibold text-emerald-400">
+                    Basic Step-by-Step Use:
+                  </div>
+                  {panel.basicSteps.map((st) => (
+                    <p key={st} className="text-xs text-zinc-300 leading-relaxed">
+                      {st}
+                    </p>
+                  ))}
+                </div>
+
+                <div className="space-y-1 pt-1">
+                  <div className="text-[11px] font-semibold text-amber-400">
+                    Fake Panel Alert (Inse Bachein):
+                  </div>
+                  {panel.fakeRedFlags.map((flag) => (
+                    <p key={flag} className="text-[11px] text-zinc-400 leading-relaxed">
+                      • {flag}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
         {/* SECTION 3: SAVED MESSAGES AUTO-DELIVERY + ₹200 COMPLETE KIT */}
         <section id="auto-delivery" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-6 sm:p-8 space-y-5">
@@ -870,6 +976,32 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                       <Download className="w-3 h-3" />
                       <span>Download saved_delivery.py</span>
                     </button>
+                    <a
+                      href={`https://t.me/share/url?url=${encodeURIComponent(
+                        typeof window !== 'undefined' ? window.location.origin : 'https://blackxera-startup.vercel.app'
+                      )}&text=${encodeURIComponent(
+                        buildCompleteStartupTelegramText({
+                          brandName: ownerConfig.brandName,
+                          ownerHandle: ownerConfig.ownerHandle,
+                          orderId: verifiedOrders[0].orderId,
+                          buyerName: verifiedOrders[0].buyerName,
+                          buyerGmail: verifiedOrders[0].buyerGmail,
+                          buyerTelegram: verifiedOrders[0].buyerTelegram,
+                          utr: verifiedOrders[0].utr,
+                          amountInr: verifiedOrders[0].amountInr,
+                          siteUrl:
+                            typeof window !== 'undefined'
+                              ? window.location.origin
+                              : 'https://blackxera-startup.vercel.app',
+                        })
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>Save Kit to TG Saved Messages</span>
+                    </a>
                   </div>
                 </div>
               )}
@@ -990,14 +1122,16 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
               <RealAppIcon brand="gmail" className="w-3.5 h-3.5" />
               <span>{currentUser ? currentUser.gmail : 'Gmail Login'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setOwnerOpen(true)}
-              className="inline-flex items-center gap-1 hover:text-emerald-400 transition-colors font-medium text-zinc-200"
-            >
-              <Lock className="w-3 h-3 text-emerald-400" />
-              <span>Admin Panel (Sales &amp; Delivery)</span>
-            </button>
+            {isOwnerAdmin && (
+              <button
+                type="button"
+                onClick={() => setOwnerOpen(true)}
+                className="inline-flex items-center gap-1 hover:text-emerald-400 transition-colors font-medium text-emerald-400"
+              >
+                <Lock className="w-3 h-3 text-emerald-400" />
+                <span>Admin Panel (Sales &amp; Delivery)</span>
+              </button>
+            )}
           </div>
         </div>
       </footer>
@@ -1009,6 +1143,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
         onAuthSuccess={handleGmailAuthSuccess}
         onLogout={() => {
           setCurrentUser(null);
+          setOwnerOpen(false);
           setAuthModalOpen(false);
         }}
         onProceedToCheckout={() => {
@@ -1041,16 +1176,19 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
         }
       />
 
-      <OwnerDeliveryPanel
-        isOpen={ownerOpen}
-        ownerConfig={ownerConfig}
-        localOrders={orders}
-        onSave={(updated) => {
-          setOwnerConfig(updated);
-          setOwnerOpen(false);
-        }}
-        onClose={() => setOwnerOpen(false)}
-      />
+      {isOwnerAdmin && (
+        <OwnerDeliveryPanel
+          isOpen={ownerOpen}
+          ownerConfig={ownerConfig}
+          currentUserGmail={currentUser?.gmail}
+          localOrders={orders}
+          onSave={(updated) => {
+            setOwnerConfig(updated);
+            setOwnerOpen(false);
+          }}
+          onClose={() => setOwnerOpen(false)}
+        />
+      )}
     </div>
   );
 }

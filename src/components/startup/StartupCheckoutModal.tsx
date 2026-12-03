@@ -13,8 +13,10 @@ import {
   Clock,
   RefreshCw,
   AlertTriangle,
+  Download,
 } from 'lucide-react';
 import { StartupOwnerConfig } from '../../data/startupAppsCatalog';
+import { buildCompleteStartupTelegramText } from '../../data/startupPanelsCatalog';
 import { RealAppIcon } from './RealAppIcons';
 import { StartupUserSession } from './GmailAuthModal';
 
@@ -334,15 +336,61 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   )}
+                  <a
+                    href={`https://t.me/share/url?url=${encodeURIComponent(
+                      typeof window !== 'undefined' ? window.location.origin : 'https://blackxera-startup.vercel.app'
+                    )}&text=${encodeURIComponent(
+                      buildCompleteStartupTelegramText({
+                        brandName: ownerConfig.brandName,
+                        ownerHandle: ownerConfig.ownerHandle,
+                        orderId: receipt.orderId,
+                        buyerName: receipt.buyerName,
+                        buyerGmail: receipt.buyerGmail,
+                        buyerTelegram: receipt.buyerTelegram,
+                        utr: receipt.utr,
+                        amountInr: receipt.amountInr,
+                        siteUrl:
+                          typeof window !== 'undefined'
+                            ? window.location.origin
+                            : 'https://blackxera-startup.vercel.app',
+                      })
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 text-xs sm:text-sm font-medium py-2.5 px-4 rounded-xl"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Save All Details to TG Saved Messages</span>
+                  </a>
                   <button
                     type="button"
                     onClick={() => {
-                      setReceipt(null);
-                      onClose();
+                      const fullText = buildCompleteStartupTelegramText({
+                        brandName: ownerConfig.brandName,
+                        ownerHandle: ownerConfig.ownerHandle,
+                        orderId: receipt.orderId,
+                        buyerName: receipt.buyerName,
+                        buyerGmail: receipt.buyerGmail,
+                        buyerTelegram: receipt.buyerTelegram,
+                        utr: receipt.utr,
+                        amountInr: receipt.amountInr,
+                        siteUrl:
+                          typeof window !== 'undefined'
+                            ? window.location.origin
+                            : 'https://blackxera-startup.vercel.app',
+                      });
+                      const blob = new Blob([fullText], { type: 'text/plain' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `BlackXera_Startup_Kit_${receipt.orderId}.txt`;
+                      a.click();
+                      URL.revokeObjectURL(url);
                     }}
-                    className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs sm:text-sm font-medium py-2.5 px-5 rounded-xl"
+                    className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs sm:text-sm font-medium py-2.5 px-4 rounded-xl"
                   >
-                    Explore Unlocked Guides
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Full Kit (.txt)</span>
                   </button>
                 </>
               ) : receipt.status === 'pending' ? (
