@@ -259,10 +259,10 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             </button>
             <button
               type="button"
-              onClick={() => scrollTo('startup-kit')}
-              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setOwnerOpen(true)}
+              className="hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
             >
-              ₹{price} Startup Kit
+              Admin Panel
             </button>
           </nav>
 
@@ -310,32 +310,38 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
         <div className="md:hidden border-t border-zinc-800/70 px-4 py-1.5 flex items-center justify-between gap-2 overflow-x-auto text-xs text-zinc-400">
           <button
             type="button"
-            onClick={() => scrollTo('top')}
-            className="px-2.5 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
-          >
-            Overview
-          </button>
-          <button
-            type="button"
             onClick={() => scrollTo('apps-guide')}
-            className="px-2.5 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
+            className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
           >
             Apps Guide
           </button>
           <button
             type="button"
             onClick={() => scrollTo('auto-delivery')}
-            className="px-2.5 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
+            className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
           >
             Saved Msg
           </button>
           <button
             type="button"
-            onClick={() => scrollTo('startup-kit')}
-            className="px-2.5 py-1 text-emerald-400 font-medium whitespace-nowrap shrink-0"
+            onClick={() => setOwnerOpen(true)}
+            className="px-2 py-1 text-zinc-200 hover:text-emerald-400 font-medium whitespace-nowrap shrink-0"
           >
-            ₹{price} Kit
+            Admin Panel
           </button>
+          {currentUser && (
+            <button
+              type="button"
+              onClick={() => {
+                setPendingCheckoutAfterLogin(false);
+                setAuthModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 text-emerald-400 font-medium whitespace-nowrap shrink-0"
+            >
+              <RealAppIcon brand="gmail" className="w-3.5 h-3.5 shrink-0" />
+              <span className="max-w-[90px] truncate">{currentUser.gmail.split('@')[0]}</span>
+            </button>
+          )}
         </div>
       </header>
 
