@@ -33,6 +33,7 @@ export interface StartupOrderReceipt {
   verificationNote?: string;
   deliveredDirect: boolean;
   claimDeepLink?: string;
+  deliveredKitText?: string;
   statusMessage: string;
   createdAt: string;
   timestamp?: number;
@@ -340,45 +341,48 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                     href={`https://t.me/share/url?url=${encodeURIComponent(
                       typeof window !== 'undefined' ? window.location.origin : 'https://blackxera-startup.vercel.app'
                     )}&text=${encodeURIComponent(
-                      buildCompleteStartupTelegramText({
-                        brandName: ownerConfig.brandName,
-                        ownerHandle: ownerConfig.ownerHandle,
-                        orderId: receipt.orderId,
-                        buyerName: receipt.buyerName,
-                        buyerGmail: receipt.buyerGmail,
-                        buyerTelegram: receipt.buyerTelegram,
-                        utr: receipt.utr,
-                        amountInr: receipt.amountInr,
-                        siteUrl:
-                          typeof window !== 'undefined'
-                            ? window.location.origin
-                            : 'https://blackxera-startup.vercel.app',
-                      })
+                      receipt.deliveredKitText ||
+                        buildCompleteStartupTelegramText({
+                          brandName: ownerConfig.brandName,
+                          ownerHandle: ownerConfig.ownerHandle,
+                          orderId: receipt.orderId,
+                          buyerName: receipt.buyerName,
+                          buyerGmail: receipt.buyerGmail,
+                          buyerTelegram: receipt.buyerTelegram,
+                          utr: receipt.utr,
+                          amountInr: receipt.amountInr,
+                          siteUrl:
+                            typeof window !== 'undefined'
+                              ? window.location.origin
+                              : 'https://blackxera-startup.vercel.app',
+                        })
                     )}`}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 text-xs sm:text-sm font-medium py-2.5 px-4 rounded-xl"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Save All Details to TG Saved Messages</span>
+                    <span>Save Panel Links &amp; Kit to TG Saved Messages</span>
                   </a>
                   <button
                     type="button"
                     onClick={() => {
-                      const fullText = buildCompleteStartupTelegramText({
-                        brandName: ownerConfig.brandName,
-                        ownerHandle: ownerConfig.ownerHandle,
-                        orderId: receipt.orderId,
-                        buyerName: receipt.buyerName,
-                        buyerGmail: receipt.buyerGmail,
-                        buyerTelegram: receipt.buyerTelegram,
-                        utr: receipt.utr,
-                        amountInr: receipt.amountInr,
-                        siteUrl:
-                          typeof window !== 'undefined'
-                            ? window.location.origin
-                            : 'https://blackxera-startup.vercel.app',
-                      });
+                      const fullText =
+                        receipt.deliveredKitText ||
+                        buildCompleteStartupTelegramText({
+                          brandName: ownerConfig.brandName,
+                          ownerHandle: ownerConfig.ownerHandle,
+                          orderId: receipt.orderId,
+                          buyerName: receipt.buyerName,
+                          buyerGmail: receipt.buyerGmail,
+                          buyerTelegram: receipt.buyerTelegram,
+                          utr: receipt.utr,
+                          amountInr: receipt.amountInr,
+                          siteUrl:
+                            typeof window !== 'undefined'
+                              ? window.location.origin
+                              : 'https://blackxera-startup.vercel.app',
+                        });
                       const blob = new Blob([fullText], { type: 'text/plain' });
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
@@ -390,7 +394,7 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                     className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs sm:text-sm font-medium py-2.5 px-4 rounded-xl"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Download Full Kit (.txt)</span>
+                    <span>Download Panel Links &amp; Kit (.txt)</span>
                   </button>
                 </>
               ) : receipt.status === 'pending' ? (

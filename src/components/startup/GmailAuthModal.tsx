@@ -31,6 +31,7 @@ export interface ServerPurchaseOrder {
   status: 'verified' | 'pending' | 'revoked';
   deliveredDirect: boolean;
   claimDeepLink?: string;
+  deliveredKitText?: string;
   createdAt: string;
   timestamp: number;
 }

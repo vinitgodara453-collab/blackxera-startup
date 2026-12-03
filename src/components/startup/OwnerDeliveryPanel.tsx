@@ -58,8 +58,10 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   const [imapAppPassword, setImapAppPassword] = useState('');
   const [hasImapPassword, setHasImapPassword] = useState(false);
   const [webhookSecret, setWebhookSecret] = useState('bx-pay-2026');
+  const [customDeliveryPayload, setCustomDeliveryPayload] = useState('');
   const [savingPayCfg, setSavingPayCfg] = useState(false);
   const [payCfgMsg, setPayCfgMsg] = useState('');
+  const [ownerSaveMsg, setOwnerSaveMsg] = useState('');
   const [checkingBot, setCheckingBot] = useState(false);
   const [botResult, setBotResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testTarget, setTestTarget] = useState('');
@@ -159,6 +161,7 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
           imapEmail?: string;
           hasImapPassword?: boolean;
           webhookSecret?: string;
+          customDeliveryPayload?: string;
         };
       };
       if (!res.ok || !data.ok) {
@@ -172,6 +175,7 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
         if (data.paymentConfig.webhookSecret) {
           setWebhookSecret(data.paymentConfig.webhookSecret);
         }
+        setCustomDeliveryPayload(data.paymentConfig.customDeliveryPayload || '');
       }
       return { ok: true };
     } catch {
@@ -789,27 +793,61 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-3">
+                  {/* Secret Panel Links & Saved Messages Kit Editor */}
+                  <div className="pt-4 border-t border-zinc-800 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-zinc-100">
+                        Secret Panel Links &amp; Saved Messages Kit (Buyer Ko Payment Approve Ke Baad Hi Bheja Jayega)
+                      </label>
+                      <span className="text-[11px] text-emerald-400 font-medium shrink-0">
+                        Hidden From Public Site
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      Agar blank chhodenge to default real wholesale panel links (JAP, Peakerr, 5SIM, SMS-Activate, @SpamBot) aur basic guide auto-send hoga. Apne custom panel links, VIP groups ya private notes bhejne ke liye yahan likhein:
+                    </p>
+                    <textarea
+                      rows={5}
+                      value={customDeliveryPayload}
+                      onChange={(e) => setCustomDeliveryPayload(e.target.value)}
+                      placeholder={'Example:\n1) Best SMM Panel: https://justanotherpanel.com (Use 30D Non-Drop Refill)\n2) Cheap OTP Panel: https://5sim.net\n3) Basic Use: Pehle ₹50 test deposit karein...'}
+                      className="w-full bg-black border border-zinc-800 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-xs font-mono text-zinc-100 focus:outline-none leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
                       onClick={async () => {
-                        await fetch('/api/startup/admin/payment-config', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            password: pin.trim() || ownerConfig.ownerPassword,
-                            adminGmail: currentUserGmail,
-                            telegramBotToken: form.botToken,
-                            telegramBotUsername: form.botUsername,
-                            telegramVaultChatId: form.vaultChatId,
-                            telegramDefaultMsgIds: form.defaultMessageIds,
-                          }),
-                        }).catch(() => undefined);
+                        setOwnerSaveMsg('');
+                        try {
+                          const r = await fetch('/api/startup/admin/payment-config', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              password: pin.trim() || ownerConfig.ownerPassword,
+                              adminGmail: currentUserGmail,
+                              telegramBotToken: form.botToken,
+                              telegramBotUsername: form.botUsername,
+                              telegramVaultChatId: form.vaultChatId,
+                              telegramDefaultMsgIds: form.defaultMessageIds,
+                              customDeliveryPayload,
+                            }),
+                          });
+                          const d = (await r.json()) as { ok?: boolean };
+                          setOwnerSaveMsg(
+                            d.ok
+                              ? 'Owner settings & secret Saved Messages panel links saved!'
+                              : 'Saved locally (server rejected auth).'
+                          );
+                        } catch {
+                          setOwnerSaveMsg('Saved locally.');
+                        }
                         onSave(form);
                       }}
                       className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-5 rounded-xl"
                     >
-                      Save Owner Settings
+                      Save Owner &amp; Panel Delivery Settings
                     </button>
                     <button
                       type="button"
@@ -824,6 +862,9 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                       />
                       <span>Verify Bot &amp; Vault Live</span>
                     </button>
+                    {ownerSaveMsg && (
+                      <span className="text-xs text-emerald-400">{ownerSaveMsg}</span>
+                    )}
                   </div>
 
                   {/* Real Payment Auto-Verification (Gmail IMAP + Phone Webhook) */}

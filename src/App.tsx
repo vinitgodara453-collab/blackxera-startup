@@ -28,7 +28,6 @@ import {
   StartupOwnerConfig,
 } from './data/startupAppsCatalog';
 import {
-  STARTUP_PANELS_CATALOG,
   buildCompleteStartupTelegramText,
   isOwnerAdminGmail,
 } from './data/startupPanelsCatalog';
@@ -134,6 +133,7 @@ export function App() {
             status: so.status,
             deliveredDirect: so.deliveredDirect,
             claimDeepLink: so.claimDeepLink,
+            deliveredKitText: so.deliveredKitText,
             statusMessage: 'Synced from your Gmail account.',
             createdAt: so.createdAt,
             timestamp: so.timestamp,
@@ -260,10 +260,10 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             </button>
             <button
               type="button"
-              onClick={() => scrollTo('panels-guide')}
+              onClick={() => scrollTo('startup-kit')}
               className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
             >
-              Best Panels
+              ₹{price} Startup Kit
             </button>
             <button
               type="button"
@@ -334,10 +334,10 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           </button>
           <button
             type="button"
-            onClick={() => scrollTo('panels-guide')}
+            onClick={() => scrollTo('startup-kit')}
             className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
           >
-            Best Panels
+            ₹{price} Kit
           </button>
           <button
             type="button"
@@ -551,7 +551,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                 Har App Ka Alag Basic &amp; Panel Setup
               </h2>
               <p className="text-sm text-zinc-400 mt-1">
-                Kisi bhi real app icon par click karein aur uska Real tarika, Members/Followers panel tarika, aur Account panel setup samjhein.
+                Kisi bhi real app icon par click karein aur uska Real tarika samjhein. Sare real &amp; saste wholesale panel links aur full details ₹{price} payment approve hote hi seedha aapke Telegram aur Saved Messages me bheje jaate hain.
               </p>
             </div>
           </div>
@@ -750,84 +750,28 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           </div>
         </section>
 
-        {/* SECTION 2B: BEST & SASTE REAL PANELS GUIDE (NO FAKE SCAMS) */}
-        <section id="panels-guide" className="space-y-6">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 border-b border-zinc-800/80 pb-4">
-            <div>
-              <div className="text-xs font-medium text-emerald-400">
-                100% Real &amp; Wholesale Panels · Koi Fake Panel Nahi
-              </div>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-zinc-100 mt-1">
-                Sare Best &amp; Saste Panels Ka Basic Samjhauta
-              </h2>
-              <p className="text-xs sm:text-sm text-zinc-400 mt-1 max-w-3xl">
-                Har panel category ka real sasta rate, sahi use karne ka basic tarika aur fake scam panels pehchanne ke rules.
-              </p>
+        {/* SECTION 2B: PRIVATE DELIVERY GUARANTEE (PANEL LINKS SENT ONLY AFTER VERIFIED PURCHASE) */}
+        <section aria-label="Verified Saved Messages Kit Delivery" className="bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-6 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="space-y-1.5 max-w-2xl">
+            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+              <Lock className="w-3.5 h-3.5" />
+              <span>Private After-Purchase Delivery · No Public Panel Leaks</span>
             </div>
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-zinc-100">
+              Sare Real &amp; Saste Panels Ke Links Seedha Aapke Saved Messages Me
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+              Website par panel links public nahi daale gaye hain. Jaise hi aap ₹{price} pay karke payment confirm karte hain, aapko saare verified saste panels (SMM, OTP, TG Accounts) ke direct links aur har panel ko use karne ka basic guide seedha aapke Telegram aur Saved Messages me mil jata hai.
+            </p>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {STARTUP_PANELS_CATALOG.map((panel) => (
-              <div
-                key={panel.id}
-                className="bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-6 space-y-4"
-              >
-                <div className="flex items-start justify-between gap-3 border-b border-zinc-800/80 pb-3.5">
-                  <div>
-                    <div className="text-xs font-medium text-emerald-400">
-                      {panel.badge}
-                    </div>
-                    <h3 className="font-display text-base sm:text-lg font-bold text-zinc-100 mt-0.5">
-                      {panel.name}
-                    </h3>
-                  </div>
-                  <div className="font-display text-xs sm:text-sm font-bold text-zinc-100 bg-black border border-zinc-800 px-3 py-1.5 rounded-xl whitespace-nowrap shrink-0 tabular-nums">
-                    {panel.priceRange}
-                  </div>
-                </div>
-
-                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                  {panel.summary}
-                </p>
-
-                <div className="space-y-1.5">
-                  <div className="text-xs font-semibold text-zinc-200">
-                    Real &amp; Saste Panel Ki Pehchan:
-                  </div>
-                  <ul className="space-y-1 text-xs text-zinc-300">
-                    {panel.trustedCriteria.map((item) => (
-                      <li key={item} className="flex items-start gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="bg-black border border-zinc-800/90 rounded-xl p-3.5 space-y-1.5">
-                  <div className="text-xs font-semibold text-emerald-400">
-                    Basic Step-by-Step Use:
-                  </div>
-                  {panel.basicSteps.map((st) => (
-                    <p key={st} className="text-xs text-zinc-300 leading-relaxed">
-                      {st}
-                    </p>
-                  ))}
-                </div>
-
-                <div className="space-y-1 pt-1">
-                  <div className="text-[11px] font-semibold text-amber-400">
-                    Fake Panel Alert (Inse Bachein):
-                  </div>
-                  {panel.fakeRedFlags.map((flag) => (
-                    <p key={flag} className="text-[11px] text-zinc-400 leading-relaxed">
-                      • {flag}
-                    </p>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
+          <button
+            type="button"
+            onClick={openCheckoutWithGmailCheck}
+            className="inline-flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs sm:text-sm py-3 px-5 rounded-xl transition-colors whitespace-nowrap shrink-0 self-start md:self-center"
+          >
+            <span>{unlocked ? 'View / Re-Send My Kit' : `Unlock & Get in Telegram · ₹${price}`}</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
         </section>
 
         {/* SECTION 3: SAVED MESSAGES AUTO-DELIVERY + ₹200 COMPLETE KIT */}
@@ -911,13 +855,13 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                 Ek baar ₹{price} pay karein aur apna pura digital selling startup aaj hi start karein:
               </p>
 
-              <ul className="space-y-2.5 text-xs sm:text-sm text-zinc-200">
+                  <ul className="space-y-2.5 text-xs sm:text-sm text-zinc-200">
                 {[
                   'All 8 Apps Step-by-Step Guide (Telegram, IG, WA, YT, FB, X, Discord, Gmail)',
-                  'Real & Panel Members Adding Blueprint + Anti-Ban Limits',
+                  'Real & Saste Panels ke Direct Links + Basic Setup (Sent Privately in TG / Saved Messages)',
                   'TG Account Panel Use Guide (TData, Session JSON, 2FA, Proxy)',
                   'Saved Messages Auto-Delivery Python Script + Private Vault Setup',
-                  '₹200 UPI QR Checkout + Instant Telegram Claim Link',
+                  'Strict ₹200 QR Payment Check + Instant Verified Telegram Delivery',
                 ].map((line) => (
                   <li key={line} className="flex items-start gap-2.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -961,6 +905,38 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                     <button
                       type="button"
                       onClick={() => {
+                        const kitTxt =
+                          verifiedOrders[0].deliveredKitText ||
+                          buildCompleteStartupTelegramText({
+                            brandName: ownerConfig.brandName,
+                            ownerHandle: ownerConfig.ownerHandle,
+                            orderId: verifiedOrders[0].orderId,
+                            buyerName: verifiedOrders[0].buyerName,
+                            buyerGmail: verifiedOrders[0].buyerGmail,
+                            buyerTelegram: verifiedOrders[0].buyerTelegram,
+                            utr: verifiedOrders[0].utr,
+                            amountInr: verifiedOrders[0].amountInr,
+                            siteUrl:
+                              typeof window !== 'undefined'
+                                ? window.location.origin
+                                : 'https://blackxera-startup.vercel.app',
+                          });
+                        const blob = new Blob([kitTxt], { type: 'text/plain' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `BlackXera_Startup_Kit_${verifiedOrders[0].orderId}.txt`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Download Panel Links (.txt)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         const blob = new Blob([savedDispatcherSnippet], {
                           type: 'text/plain',
                         });
@@ -974,33 +950,34 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                       className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
                     >
                       <Download className="w-3 h-3" />
-                      <span>Download saved_delivery.py</span>
+                      <span>saved_delivery.py</span>
                     </button>
                     <a
                       href={`https://t.me/share/url?url=${encodeURIComponent(
                         typeof window !== 'undefined' ? window.location.origin : 'https://blackxera-startup.vercel.app'
                       )}&text=${encodeURIComponent(
-                        buildCompleteStartupTelegramText({
-                          brandName: ownerConfig.brandName,
-                          ownerHandle: ownerConfig.ownerHandle,
-                          orderId: verifiedOrders[0].orderId,
-                          buyerName: verifiedOrders[0].buyerName,
-                          buyerGmail: verifiedOrders[0].buyerGmail,
-                          buyerTelegram: verifiedOrders[0].buyerTelegram,
-                          utr: verifiedOrders[0].utr,
-                          amountInr: verifiedOrders[0].amountInr,
-                          siteUrl:
-                            typeof window !== 'undefined'
-                              ? window.location.origin
-                              : 'https://blackxera-startup.vercel.app',
-                        })
+                        verifiedOrders[0].deliveredKitText ||
+                          buildCompleteStartupTelegramText({
+                            brandName: ownerConfig.brandName,
+                            ownerHandle: ownerConfig.ownerHandle,
+                            orderId: verifiedOrders[0].orderId,
+                            buyerName: verifiedOrders[0].buyerName,
+                            buyerGmail: verifiedOrders[0].buyerGmail,
+                            buyerTelegram: verifiedOrders[0].buyerTelegram,
+                            utr: verifiedOrders[0].utr,
+                            amountInr: verifiedOrders[0].amountInr,
+                            siteUrl:
+                              typeof window !== 'undefined'
+                                ? window.location.origin
+                                : 'https://blackxera-startup.vercel.app',
+                          })
                       )}`}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
                     >
                       <Send className="w-3 h-3" />
-                      <span>Save Kit to TG Saved Messages</span>
+                      <span>Save Panel Links to TG Saved Messages</span>
                     </a>
                   </div>
                 </div>
@@ -1062,8 +1039,8 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                 a: `Nahi. ₹${price} ek baar ki complete startup fee hai. Aage jab aap apne clients ke liye SMM panel se followers/members ya OTP kharidenge tab sirf uska wholesale rate lagega.`,
               },
               {
-                q: 'Payment karne ke baad mujhe saaman kaise aur kab milega?',
-                a: `UPI (${ownerConfig.upiId}) par ₹${price} pay karke apna UTR submit karte hi sabhi guides & scripts yahan unlock ho jaati hain aur aapke Telegram par automatic forward / Claim Bot link mil jata hai.`,
+                q: 'Payment karne ke baad mujhe panels aur saaman kaise aur kab milega?',
+                a: `UPI (${ownerConfig.upiId}) par ₹${price} pay karke apna 12-digit UTR submit karne ke baad jab owner account me payment receive confirm hota hai, tabhi order approve hota hai aur saare real saste panel links + basic setup guide seedha aapke Telegram aur Saved Messages me mil jaati hai.`,
               },
               {
                 q: 'Agar setup karte waqt kahin atak gaye to help kaun karega?',

@@ -100,6 +100,7 @@ interface HubStore {
     telegramBotUsername?: string;
     telegramVaultChatId?: string;
     telegramDefaultMsgIds?: string;
+    customDeliveryPayload?: string;
   };
 }
 
@@ -124,6 +125,7 @@ const DEFAULT_STORE: HubStore = {
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME || 'BlackXeraDeliveryBot',
     telegramVaultChatId: process.env.TELEGRAM_VAULT_CHAT_ID || '-100',
     telegramDefaultMsgIds: process.env.TELEGRAM_DEFAULT_MSG_IDS || '2,3,4',
+    customDeliveryPayload: '',
   },
 };
 
@@ -248,28 +250,56 @@ function isOwnerAdminEmail(gmail?: string): boolean {
 }
 
 function buildTelegramFullKitText(store: HubStore, order: StartupPurchaseRecord): string {
-  return [
-    `${store.settings.brandName} · Complete Startup Pack (Order ${order.orderId})`,
+  const header = [
+    `${store.settings.brandName} · VERIFIED STARTUP PACK (${order.orderId})`,
     `Buyer: ${order.buyerName} (${order.buyerGmail})`,
     `Telegram: ${order.buyerTelegram} | Paid: ₹${order.amountInr} | UTR: ${order.utr}`,
     ``,
-    `1) BEST & SASTE REAL PANELS (NO FAKE SCAMS):`,
-    `- SMM Members/Followers Panel (₹22–₹45 / 1K): Always pick live API v2 panels (/api/v2 with Refill 30D/60D Non-Drop). Test ₹50–₹100 first on your own channel before selling. Avoid Telegram DM prepay scam channels.`,
-    `- All-App OTP Panel (₹8–₹35 / OTP): Use SMS-Activate / 5SIM / GrizzlySMS style panels with Auto-Refund if SMS does not arrive in 10 mins. Set 2-Step PIN right after login.`,
-    `- TG Account Panel (₹22–₹85 / ID): Buy TData (PC) or .session+.json (Telethon) verified via @SpamBot ("Good news, no limits"). Terminate old sessions & set your own 2FA password.`,
-    ``,
-    `2) HAR APP KA BASIC SETUP:`,
-    `- Telegram: Aged IDs (15–20 invites/day, 60s gap) + Force-Join Bot + Non-Drop Drip-Feed.`,
-    `- Instagram: 7–12s hook Reels + Story DM keyword + Public Profile Refill followers.`,
-    `- WhatsApp: Fresh +91/+62 OTP + 2FA PIN + 48h warm-up before Status/Catalog.`,
-    `- YT / FB / X / Discord / Gmail: Aged Gmail + 16-digit App Password for UPI alerts.`,
-    ``,
-    `3) SAVED MESSAGES AUTO-DELIVERY SETUP:`,
-    `- Store all your files/ZIPs in Telegram Saved Messages ("me") or Private Vault Channel.`,
-    `- Run saved_delivery.py (Telethon) on phone Termux or PC — auto-forwards kit to buyers on verified orders.`,
-    ``,
-    `Official Owner Support: ${store.settings.ownerHandle || '@DEVELOPERxEra'}`,
   ].join('\n');
+
+  const customText = (store.settings.customDeliveryPayload || '').trim();
+  if (customText) {
+    return `${header}${customText}\n\nOfficial Owner Support: ${store.settings.ownerHandle || '@DEVELOPERxEra'}`;
+  }
+
+  return (
+    header +
+    [
+      `1) BEST & SASTE REAL PANELS (DIRECT LINKS + RATES):`,
+      `- Wholesale SMM Panel (Members/Followers ₹22–₹45 per 1K):`,
+      `  Link 1: https://justanotherpanel.com (Global Wholesale API v2)`,
+      `  Link 2: https://peakerr.com (Cheapest Non-Drop Refill Services)`,
+      `  Basic Use: Register -> ₹50–₹100 test deposit -> Pick "30D/60D Non-Drop Refill" ID -> Public link + Drip-Feed ON -> Sell at ₹80–₹150/1K.`,
+      ``,
+      `- All-App OTP Verification Panel (WA/TG/Gmail/IG ₹8–₹35 per OTP):`,
+      `  Link 1: https://5sim.net (Multi-country OTP + Instant Auto-Refund if no SMS)`,
+      `  Link 2: https://sms-activate.io (API stubs handler_api.php)`,
+      `  Basic Use: Select India (+91) / Indo (+62) -> Pick App -> Paste Number -> Copy OTP -> Immediately turn ON 2-Step PIN.`,
+      ``,
+      `- Telegram Account Panel & Safety Tools (TData / Session+JSON):`,
+      `  Spam Check Bot: https://t.me/SpamBot (Must say "Good news, no limits")`,
+      `  API ID/Hash Portal: https://my.telegram.org (For Telethon/Pyrogram bots)`,
+      `  Bot Creator: https://t.me/BotFather (Create your store delivery bot)`,
+      `  Basic Use: Paste TData in Telegram Portable OR load .session+.json in Termux -> Check Settings > Devices -> Terminate old sessions -> Change 2FA password.`,
+      ``,
+      `2) FAKE PANEL SE BACHNE KE 3 GOLDEN RULES:`,
+      `- Kabhi bhi bina live dashboard/API wale Telegram DM seller ko ₹500–₹2000 advance mat dein.`,
+      `- Har naye panel me pehle sirf ₹50–₹100 deposit karke 100 members test karein.`,
+      `- "No Refill" ₹10 wale bot members avoid karein; hamesha "Non-Drop + Refill" select karein.`,
+      ``,
+      `3) HAR APP KA SELLING BASIC GUIDE:`,
+      `- Telegram: Aged IDs se max 15–20 invites/day (60s gap) + Force-Join Bot + Panel Drip-Feed.`,
+      `- Instagram: 7–12s hook Reels + Story DM keyword + HQ Refill Followers (Account Public rakhein).`,
+      `- WhatsApp: Dual-App + Fresh Country OTP + 2FA PIN + 48h warm-up before Status Catalog.`,
+      `- YouTube / FB / X / Discord / Gmail: Aged Gmail + 16-digit App Password for FamPay/Bank alerts.`,
+      ``,
+      `4) SAVED MESSAGES AUTO-DELIVERY SETUP (TERMUX / PC):`,
+      `- Apne selling ZIPs/PDFs Telegram Saved Messages ("me") me save karein.`,
+      `- Website par Admin Panel (owner Gmail se) me IMAP/Bot set karke saved_delivery.py run karein.`,
+      ``,
+      `Official Owner Support: ${store.settings.ownerHandle || '@DEVELOPERxEra'}`,
+    ].join('\n')
+  );
 }
 
 async function dispatchTelegramForVerifiedOrder(
@@ -1080,7 +1110,12 @@ app.post('/api/startup/orders', async (req, res) => {
   res.json({
     ok: true,
     verified: isVerified,
-    order: record,
+    order: {
+      ...record,
+      deliveredKitText: isVerified
+        ? buildTelegramFullKitText(store, record)
+        : undefined,
+    },
   });
 });
 
@@ -1156,7 +1191,13 @@ app.get('/api/startup/order-status', async (req, res) => {
 
   res.json({
     ok: true,
-    order: target,
+    order: {
+      ...target,
+      deliveredKitText:
+        target.status === 'verified'
+          ? buildTelegramFullKitText(store, target)
+          : undefined,
+    },
   });
 });
 
@@ -1283,6 +1324,7 @@ app.post('/api/startup/admin/ledger', (req, res) => {
       hasBotToken: Boolean(store.settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN),
       telegramVaultChatId: store.settings.telegramVaultChatId || '-100',
       telegramDefaultMsgIds: store.settings.telegramDefaultMsgIds || '2,3,4',
+      customDeliveryPayload: store.settings.customDeliveryPayload || '',
     },
   });
 });
@@ -1298,6 +1340,7 @@ app.post('/api/startup/admin/payment-config', (req, res) => {
     telegramBotUsername,
     telegramVaultChatId,
     telegramDefaultMsgIds,
+    customDeliveryPayload,
   } = req.body as {
     password?: string;
     adminGmail?: string;
@@ -1308,6 +1351,7 @@ app.post('/api/startup/admin/payment-config', (req, res) => {
     telegramBotUsername?: string;
     telegramVaultChatId?: string;
     telegramDefaultMsgIds?: string;
+    customDeliveryPayload?: string;
   };
 
   if (!isOwnerAdminEmail(adminGmail)) {
@@ -1342,6 +1386,9 @@ app.post('/api/startup/admin/payment-config', (req, res) => {
   }
   if (typeof telegramDefaultMsgIds === 'string') {
     store.settings.telegramDefaultMsgIds = telegramDefaultMsgIds.trim();
+  }
+  if (typeof customDeliveryPayload === 'string') {
+    store.settings.customDeliveryPayload = customDeliveryPayload.trim();
   }
 
   writeStore(store);
