@@ -60,6 +60,9 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   const [webhookSecret, setWebhookSecret] = useState('bx-pay-2026');
   const [customDeliveryPayload, setCustomDeliveryPayload] = useState('');
   const [botWebhookUrl, setBotWebhookUrl] = useState('');
+  const [ownerChatId, setOwnerChatId] = useState('');
+  const [testingOwnerBot, setTestingOwnerBot] = useState(false);
+  const [ownerBotTestMsg, setOwnerBotTestMsg] = useState('');
   const [vaultFilesCount, setVaultFilesCount] = useState(0);
   const [hasServerBotToken, setHasServerBotToken] = useState(false);
   const [savingPayCfg, setSavingPayCfg] = useState(false);
@@ -169,6 +172,7 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
           telegramVaultChatId?: string;
           telegramDefaultMsgIds?: string;
           telegramBotWebhookUrl?: string;
+          ownerChatId?: string;
           vaultFilesCount?: number;
           customDeliveryPayload?: string;
         };
@@ -192,6 +196,7 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
         }
         setHasServerBotToken(Boolean(data.paymentConfig.hasBotToken));
         setBotWebhookUrl(data.paymentConfig.telegramBotWebhookUrl || '');
+        setOwnerChatId(data.paymentConfig.ownerChatId || '');
         setVaultFilesCount(Number(data.paymentConfig.vaultFilesCount || 0));
         setCustomDeliveryPayload(data.paymentConfig.customDeliveryPayload || '');
       }
@@ -830,24 +835,36 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                         className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
                       />
                     </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Owner Telegram Chat ID (Payment Approve Buttons Sirf Yahan Aayenge)
+                      </label>
+                      <input
+                        type="text"
+                        value={ownerChatId}
+                        onChange={(e) => setOwnerChatId(e.target.value)}
+                        placeholder="Auto-fills when Owner sends /start to Bot (e.g. 612345678)"
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
                   </div>
 
                   {/* Zero-Hosting Website Bot Connection Banner */}
                   <div className="bg-black border border-emerald-500/35 rounded-2xl p-4 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-emerald-400">
-                        Direct Website-Hosted Bot (Koi Termux / Server Host Nahi Karna Padega)
+                        Owner-Only Bot Payment Approval &amp; Auto-Delivery (Zero Hosting)
                       </span>
                       <span className="text-[11px] font-mono text-zinc-300">
                         {botWebhookUrl
-                          ? `Webhook Connected · Bot Vault Files: ${vaultFilesCount}`
+                          ? `Webhook Live · Owner ID: ${ownerChatId || 'Send /start to Bot'} · Vault: ${vaultFilesCount}`
                           : hasServerBotToken || form.botToken.trim()
-                          ? 'Save / Verify dabakar Bot ko website se connect karein'
+                          ? 'Save & Connect Bot dabakar live karein'
                           : 'Add @BotFather Token below'}
                       </span>
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-relaxed">
-                      Apna Bot Token neeche daalkar <span className="text-zinc-200">Save &amp; Connect Bot</span> dabayein — website khud aapke Bot ko 24/7 chalayegi. Files dene ke 3 tarike hain (koi bhi use karein): (1) Neeche box me panel links likhein, (2) Apne files Telegram par seedha apne Bot ko forward karein (auto-save ho jayega), ya (3) Vault Channel ID + Message IDs daalein. Payment approve hote hi Bot client ko sab kuch khud bhej dega!
+                      1) Owner apne Telegram (<span className="font-mono text-zinc-200">{form.ownerHandle}</span>) se Bot ko <span className="font-mono text-emerald-300">/start</span> ya <span className="font-mono text-emerald-300">/owner</span> bhejein (ya Chat ID upar daalkar Save dabayein). 2) Jab bhi koi ₹{form.startupPriceInr} pay karega, approve request button (<span className="text-zinc-200">Approve &amp; Send Full Kit</span>) sirf aapke Bot DM me aayega. 3) Aapke Approve dabate hi Bot client ko saare panel links, guides aur files khud bhej dega!
                     </p>
                   </div>
 
@@ -878,6 +895,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                       type="button"
                       onClick={async () => {
                         setOwnerSaveMsg('');
+                        setOwnerBotTestMsg('');
                         let nextConfig = form;
                         try {
                           const r = await fetch('/api/startup/admin/payment-config', {
@@ -890,6 +908,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                               telegramBotUsername: form.botUsername,
                               telegramVaultChatId: form.vaultChatId,
                               telegramDefaultMsgIds: form.defaultMessageIds,
+                              ownerChatId: ownerChatId.trim(),
                               customDeliveryPayload,
                             }),
                           });
@@ -899,11 +918,15 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                             webhookUrl?: string;
                             webhookError?: string;
                             botUsername?: string;
+                            ownerChatId?: string;
                           };
                           if (d.ok) {
                             if (d.botUsername) {
                               nextConfig = { ...form, botUsername: d.botUsername };
                               setForm(nextConfig);
+                            }
+                            if (d.ownerChatId) {
+                              setOwnerChatId(d.ownerChatId);
                             }
                             if (d.webhookConnected && d.webhookUrl) {
                               setBotWebhookUrl(d.webhookUrl);
@@ -911,7 +934,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                             setHasServerBotToken(Boolean(form.botToken.trim() || hasServerBotToken));
                             setOwnerSaveMsg(
                               d.webhookConnected
-                                ? `Saved & Bot @${d.botUsername || form.botUsername} connected live to website (no hosting needed)!`
+                                ? `Saved & Bot @${d.botUsername || form.botUsername} connected live (Approve buttons ready)!`
                                 : d.webhookError
                                 ? `Saved! (${d.webhookError})`
                                 : 'Owner settings & secret panel links saved!'
@@ -941,8 +964,62 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                       />
                       <span>Verify &amp; Connect Webhook Live</span>
                     </button>
+                    <button
+                      type="button"
+                      disabled={testingOwnerBot}
+                      onClick={async () => {
+                        setTestingOwnerBot(true);
+                        setOwnerBotTestMsg('');
+                        try {
+                          if (ownerChatId.trim()) {
+                            await fetch('/api/startup/admin/payment-config', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                password: pin.trim() || ownerConfig.ownerPassword,
+                                adminGmail: currentUserGmail,
+                                ownerChatId: ownerChatId.trim(),
+                              }),
+                            });
+                          }
+                          const res = await fetch('/api/startup/admin/test-owner-bot', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              password: pin.trim() || ownerConfig.ownerPassword,
+                              adminGmail: currentUserGmail,
+                            }),
+                          });
+                          const d = (await res.json()) as {
+                            ok?: boolean;
+                            error?: string;
+                            ownerChatId?: string;
+                          };
+                          if (d.ok) {
+                            setOwnerBotTestMsg(
+                              `Test Approve alert Owner TG (${d.ownerChatId}) par bhej diya gaya!`
+                            );
+                          } else {
+                            setOwnerBotTestMsg(d.error || 'Could not send Owner alert.');
+                          }
+                        } catch {
+                          setOwnerBotTestMsg('Network error testing Owner Bot alert.');
+                        } finally {
+                          setTestingOwnerBot(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 border border-emerald-500/40 text-emerald-400 text-xs font-medium py-2.5 px-4 rounded-xl"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>
+                        {testingOwnerBot ? 'Sending...' : 'Test Owner Approve Alert'}
+                      </span>
+                    </button>
                     {ownerSaveMsg && (
                       <span className="text-xs text-emerald-400">{ownerSaveMsg}</span>
+                    )}
+                    {ownerBotTestMsg && (
+                      <span className="text-xs text-amber-300">{ownerBotTestMsg}</span>
                     )}
                   </div>
 

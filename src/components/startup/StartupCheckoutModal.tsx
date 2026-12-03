@@ -32,6 +32,7 @@ export interface StartupOrderReceipt {
   verifiedBy?: 'imap' | 'webhook' | 'admin' | 'none';
   verificationNote?: string;
   deliveredDirect: boolean;
+  ownerNotified?: boolean;
   claimDeepLink?: string;
   deliveredKitText?: string;
   statusMessage: string;
@@ -210,6 +211,7 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
       const data = (await res.json()) as {
         ok?: boolean;
         verified?: boolean;
+        ownerNotified?: boolean;
         error?: string;
         order?: StartupOrderReceipt;
       };
@@ -221,17 +223,19 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
       }
 
       const isVerified = data.order.status === 'verified';
+      const ownerNotified = Boolean(data.ownerNotified);
       const done: StartupOrderReceipt = {
         ...data.order,
+        ownerNotified,
         statusMessage: isVerified
           ? 'Real ₹' +
             amount +
             ' payment verified! Aapka Startup Kit unlock ho gaya hai aur Telegram delivery dispatch ho rahi hai.'
-          : 'UTR submit ho gaya hai, lekin abhi payment receive confirm nahi hua hai. Jab owner ke UPI (' +
-            ownerConfig.upiId +
-            ') par ₹' +
-            amount +
-            ' receive hoga tabhi approve aur unlock hoga.',
+          : ownerNotified
+          ? 'Payment approval request seedha Owner ke Telegram Bot me bhej di gayi hai! Neeche "Start Bot" dabakar rakhein — Owner ke Approve karte hi saare panel links aur startup details turant aapko Telegram par mil jayenge.'
+          : 'UTR submit ho gaya hai. Jab Owner (' +
+            ownerConfig.ownerHandle +
+            ') Telegram Bot ya Admin Panel me payment check karke Approve karenge, saare panel links aur startup kit turant unlock ho jayega.',
       };
 
       setReceipt(done);

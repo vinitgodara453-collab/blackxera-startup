@@ -118,6 +118,7 @@ export interface HubStore {
     telegramVaultChatId?: string;
     telegramDefaultMsgIds?: string;
     telegramBotWebhookUrl?: string;
+    ownerChatId?: string;
     customDeliveryPayload?: string;
   };
 }
@@ -146,6 +147,7 @@ const DEFAULT_STORE: HubStore = {
     telegramVaultChatId: process.env.TELEGRAM_VAULT_CHAT_ID || '-100',
     telegramDefaultMsgIds: process.env.TELEGRAM_DEFAULT_MSG_IDS || '2,3,4',
     telegramBotWebhookUrl: '',
+    ownerChatId: process.env.OWNER_CHAT_ID || '',
     customDeliveryPayload: '',
   },
 };
@@ -388,6 +390,87 @@ function resolveBuyerTelegramChatId(
   return match ? match.chatId : null;
 }
 
+function resolveOwnerTelegramChatId(store: HubStore): string | null {
+  const explicit = (store.settings.ownerChatId || process.env.OWNER_CHAT_ID || '').trim();
+  if (/^-?\d+$/.test(explicit)) return explicit;
+  const ownerUser = (store.settings.ownerHandle || '@DEVELOPERxEra')
+    .replace(/^@/, '')
+    .trim()
+    .toLowerCase();
+  if (!ownerUser) return null;
+  const subs = Array.isArray(store.telegramSubscribers) ? store.telegramSubscribers : [];
+  const match = subs.find((s) => s.username && s.username.toLowerCase() === ownerUser);
+  return match ? match.chatId : null;
+}
+
+async function notifyOwnerPendingPaymentInTelegram(
+  store: HubStore,
+  order: StartupPurchaseRecord
+): Promise<{ sent: boolean; error?: string }> {
+  const token = (
+    store.settings.telegramBotToken ||
+    process.env.TELEGRAM_BOT_TOKEN ||
+    ''
+  ).trim();
+  const ownerChatId = resolveOwnerTelegramChatId(store);
+  if (!token || !token.includes(':') || !ownerChatId) {
+    return {
+      sent: false,
+      error: !ownerChatId
+        ? 'Owner Chat ID link nahi hai (Bot par /start bhejein ya Admin me Owner Chat ID daalein)'
+        : 'Bot Token missing',
+    };
+  }
+
+  const buyerChat = resolveBuyerTelegramChatId(store, order) || 'Not started bot yet';
+  const alertText = [
+    `🔔 NEW ₹${order.amountInr} PAYMENT APPROVAL REQUEST`,
+    `Order: ${order.orderId}`,
+    `Buyer: ${order.buyerName}`,
+    `Gmail: ${order.buyerGmail}`,
+    `BuyerTG: ${order.buyerTelegram}`,
+    `BuyerChatID: ${buyerChat}`,
+    `App: ${order.appFocus}`,
+    `UTR: ${order.utr}`,
+    `Amount: ₹${order.amountInr}`,
+    `Time: ${order.createdAt}`,
+    ``,
+    `Check FamPay / UPI app aur payment confirm ho to neeche Approve dabayein:`,
+  ].join('\n');
+
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: ownerChatId,
+        text: alertText,
+        reply_markup: {
+          inline_keyboard: [
+            [
+              {
+                text: '✅ Approve & Send Full Kit',
+                callback_data: `approve:${order.orderId}`,
+              },
+              {
+                text: '❌ Reject / Fake UTR',
+                callback_data: `revoke:${order.orderId}`,
+              },
+            ],
+          ],
+        },
+      }),
+    });
+    const d = (await r.json()) as { ok?: boolean; description?: string };
+    return { sent: Boolean(d.ok), error: d.description };
+  } catch (err) {
+    return {
+      sent: false,
+      error: err instanceof Error ? err.message : 'Telegram request failed',
+    };
+  }
+}
+
 async function registerTelegramWebhookForToken(
   token: string,
   reqHostHeader?: string,
@@ -411,7 +494,7 @@ async function registerTelegramWebhookForToken(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         url: webhookUrl,
-        allowed_updates: ['message', 'channel_post'],
+        allowed_updates: ['message', 'channel_post', 'callback_query'],
         drop_pending_updates: false,
       }),
     });
@@ -815,6 +898,16 @@ export function registerGatewayRoutes(app: Express): void {
         caption?: string;
         text?: string;
       };
+      callback_query?: {
+        id: string;
+        data?: string;
+        from: { id: number; username?: string; first_name?: string };
+        message?: {
+          message_id: number;
+          chat: { id: number };
+          text?: string;
+        };
+      };
     };
 
     const store = readStore();
@@ -829,7 +922,137 @@ export function registerGatewayRoutes(app: Express): void {
       return;
     }
 
-    // Auto-capture any new post inside configured Vault Channel
+    const ownerUserClean = (store.settings.ownerHandle || '@DEVELOPERxEra')
+      .replace(/^@/, '')
+      .trim()
+      .toLowerCase();
+    const storedOwnerChatId = (store.settings.ownerChatId || process.env.OWNER_CHAT_ID || '').trim();
+
+    const isOwnerTelegramUser = (senderChatId: string, senderUsername?: string): boolean => {
+      const cleanU = (senderUsername || '').replace(/^@/, '').trim().toLowerCase();
+      if (storedOwnerChatId && senderChatId === storedOwnerChatId) return true;
+      if (ownerUserClean && cleanU && cleanU === ownerUserClean) return true;
+      return false;
+    };
+
+    // 1) Handle Owner Inline Button Approvals (✅ Approve / ❌ Reject) directly inside Telegram
+    if (update.callback_query) {
+      const cq = update.callback_query;
+      const cqChatId = String(cq.message?.chat.id || cq.from.id);
+      const cqUser = (cq.from.username || '').trim();
+
+      if (!isOwnerTelegramUser(cqChatId, cqUser)) {
+        await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            callback_query_id: cq.id,
+            text: 'Access Denied: Sirf Owner hi payment approve kar sakta hai.',
+            show_alert: true,
+          }),
+        }).catch(() => undefined);
+        res.json({ ok: true });
+        return;
+      }
+
+      if (!store.settings.ownerChatId) {
+        store.settings.ownerChatId = cqChatId;
+      }
+
+      const dataStr = (cq.data || '').trim();
+      const [action, targetOrderId] = dataStr.split(':');
+      if ((action === 'approve' || action === 'revoke') && targetOrderId) {
+        const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+        let orderObj = orders.find((o) => o.orderId === targetOrderId);
+
+        // Cold-container resilience: rebuild minimal order context from the Owner alert message if needed
+        if (!orderObj && cq.message?.text) {
+          const msgTxt = cq.message.text;
+          const grab = (key: string) =>
+            msgTxt.match(new RegExp(`^${key}:\\s*(.+)$`, 'mi'))?.[1]?.trim() || '';
+          const parsedChatId = grab('BuyerChatID');
+          orderObj = {
+            orderId: targetOrderId,
+            buyerName: grab('Buyer') || 'Client',
+            buyerGmail: grab('Gmail') || 'buyer@gmail.com',
+            buyerTelegram: grab('BuyerTG') || '',
+            buyerChatId: /^-?\d+$/.test(parsedChatId) ? parsedChatId : undefined,
+            appFocus: grab('App') || 'Complete 8-App Kit',
+            utr: grab('UTR') || '',
+            amountInr: Number(grab('Amount').replace(/[^\d.]/g, '')) || 200,
+            status: 'pending',
+            verifiedBy: 'none',
+            deliveredDirect: false,
+            createdAt: grab('Time') || new Date().toLocaleString('en-IN'),
+            timestamp: Date.now(),
+          };
+        }
+
+        if (orderObj) {
+          const nextStatus = action === 'approve' ? 'verified' : 'revoked';
+          orderObj.status = nextStatus;
+          orderObj.verifiedBy = nextStatus === 'verified' ? 'admin' : 'none';
+          orderObj.verificationNote =
+            nextStatus === 'verified'
+              ? 'Payment verified & approved by Owner in Telegram Bot.'
+              : 'Order rejected by Owner in Telegram Bot (payment not received).';
+
+          let deliveryRes: { deliveredDirect: boolean; claimDeepLink: string; chatId?: string } = {
+            deliveredDirect: false,
+            claimDeepLink: orderObj.claimDeepLink || '',
+          };
+
+          if (nextStatus === 'verified') {
+            deliveryRes = await dispatchTelegramForVerifiedOrder(store, orderObj);
+            orderObj.deliveredDirect = deliveryRes.deliveredDirect;
+            orderObj.claimDeepLink = deliveryRes.claimDeepLink;
+            if (deliveryRes.chatId) orderObj.buyerChatId = deliveryRes.chatId;
+          }
+
+          store.startupOrders = [
+            orderObj,
+            ...orders.filter((o) => o.orderId !== orderObj!.orderId),
+          ];
+          writeStore(store);
+
+          await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              callback_query_id: cq.id,
+              text:
+                nextStatus === 'verified'
+                  ? deliveryRes.deliveredDirect
+                    ? 'Approved! Client ko full kit bhej diya gaya.'
+                    : 'Approved! Client /start dabate hi bot full kit bhej dega.'
+                  : 'Order rejected.',
+            }),
+          }).catch(() => undefined);
+
+          if (cq.message?.message_id) {
+            const statusSummary =
+              nextStatus === 'verified'
+                ? deliveryRes.deliveredDirect
+                  ? `✅ APPROVED & SENT TO CLIENT (${orderObj.buyerTelegram})!\nSaare panel links, basic guides aur files client ke Bot DM me bhej diye gaye hain.`
+                  : `✅ APPROVED (${orderObj.buyerTelegram})!\nClient ne abhi Bot start nahi kiya tha — website par kit unlock ho gayi hai aur client Bot par /start dabate hi sab turant chala jayega.`
+                : `❌ REJECTED (${orderObj.orderId}) — Payment not confirmed.`;
+            await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: cqChatId,
+                message_id: cq.message.message_id,
+                text: `${cq.message.text || orderObj.orderId}\n\n${statusSummary}`,
+              }),
+            }).catch(() => undefined);
+          }
+        }
+      }
+      res.json({ ok: true });
+      return;
+    }
+
+    // 2) Auto-capture any new post inside configured Vault Channel
     if (update.channel_post) {
       const postChatId = String(update.channel_post.chat.id);
       const configuredVault = (store.settings.telegramVaultChatId || '').trim();
@@ -877,14 +1100,12 @@ export function registerGatewayRoutes(app: Express): void {
       ...subs.filter((s) => s.chatId !== chatId),
     ].slice(0, 500);
 
-    const ownerUserClean = (store.settings.ownerHandle || '@DEVELOPERxEra')
-      .replace(/^@/, '')
-      .trim()
-      .toLowerCase();
-    const isOwnerSender = Boolean(cleanUserLower && ownerUserClean && cleanUserLower === ownerUserClean);
+    const isOwnerSender = isOwnerTelegramUser(chatId, username);
 
-    // Owner controls & direct file vault upload to the Bot
+    // Owner controls & automatic Owner Chat ID capture + direct Bot Vault
     if (isOwnerSender) {
+      store.settings.ownerChatId = chatId;
+
       if (text.toLowerCase().startsWith('/clearvault')) {
         store.telegramVaultItems = [];
         writeStore(store);
@@ -897,17 +1118,36 @@ export function registerGatewayRoutes(app: Express): void {
         return;
       }
 
-      if (text.toLowerCase().startsWith('/vault')) {
+      if (
+        text.toLowerCase().startsWith('/vault') ||
+        text.toLowerCase().startsWith('/owner') ||
+        text.toLowerCase() === '/start'
+      ) {
         const items = Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems : [];
         const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
         const verifiedCount = orders.filter((o) => o.status === 'verified').length;
-        const pendingCount = orders.filter((o) => o.status === 'pending').length;
+        const pendingOrders = orders.filter((o) => o.status === 'pending');
+        writeStore(store);
         await sendTelegramLongText(
           token,
           chatId,
-          `Website Bot Live Status:\n- Bot Saved Vault Items: ${items.length}\n- Verified Buyers: ${verifiedCount}\n- Pending Orders: ${pendingCount}\n\nApne Saved Messages se koi bhi PDF, ZIP, Video ya Message seedha is Bot ko forward karein — auto-save ho jayega (use /clearvault to reset).`
+          `Owner Bot Connected (Chat ID: ${chatId})!\n- Vault Files Saved: ${items.length}\n- Pending Approvals: ${pendingOrders.length}\n- Verified Buyers: ${verifiedCount}\n\nJab bhi koi buyer payment karega, aapko yahin Approve/Reject buttons milenge. Files add karne ke liye koi bhi PDF/ZIP/Message seedha is Bot ko forward karein (commands: /pending, /vault, /clearvault).`
         );
+        res.json({ ok: true });
+        return;
+      }
+
+      if (text.toLowerCase().startsWith('/pending')) {
+        const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+        const pendingOrders = orders.filter((o) => o.status === 'pending').slice(0, 10);
         writeStore(store);
+        if (pendingOrders.length === 0) {
+          await sendTelegramLongText(token, chatId, 'Koi pending approval nahi hai.');
+        } else {
+          for (const po of pendingOrders) {
+            await notifyOwnerPendingPaymentInTelegram(store, po);
+          }
+        }
         res.json({ ok: true });
         return;
       }
@@ -926,7 +1166,7 @@ export function registerGatewayRoutes(app: Express): void {
         await sendTelegramLongText(
           token,
           chatId,
-          `Added to Website Bot Vault! Total files/items saved: ${store.telegramVaultItems.length}.\nJaise hi kisi buyer ka ₹200 payment approve hoga, website bot yeh sab + full panel links turant client ko bhej dega (no hosting needed).`
+          `Added to Website Bot Vault! Total files/items saved: ${store.telegramVaultItems.length}.\nJaise hi aap kisi payment ko Approve karenge, website bot yeh sab + full panel links turant client ko bhej dega (no hosting needed).`
         );
         res.json({ ok: true });
         return;
@@ -944,14 +1184,39 @@ export function registerGatewayRoutes(app: Express): void {
       return;
     }
 
-    // Handle /start or /start <ORDER_ID>
+    // Handle /start, /start login_<userId>, or /start <ORDER_ID>
     const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    const users = Array.isArray(store.startupUsers) ? store.startupUsers : [];
     const startArg = text.toLowerCase().startsWith('/start')
       ? text.replace(/^\/start\s*/i, '').trim()
       : '';
 
+    // If user clicked Bot activation right after web login (/start login_usr-...)
+    let linkedUser: StartupAccountRecord | undefined;
+    if (startArg.startsWith('login_')) {
+      const uid = startArg.slice('login_'.length).trim();
+      linkedUser = users.find((u) => u.id === uid);
+      if (linkedUser) {
+        const cleanProfileTg = (linkedUser.telegramId || '').replace(/^@/, '').trim().toLowerCase();
+        if (cleanProfileTg && !/^-?\d+$/.test(cleanProfileTg) && cleanProfileTg !== cleanUserLower) {
+          store.telegramSubscribers = [
+            {
+              chatId,
+              username: cleanProfileTg,
+              firstName: linkedUser.name || firstName,
+              updatedAt: Date.now(),
+            },
+            ...store.telegramSubscribers,
+          ].slice(0, 500);
+        }
+        if (isOwnerAdminEmail(linkedUser.gmail)) {
+          store.settings.ownerChatId = chatId;
+        }
+      }
+    }
+
     let matchedOrder: StartupPurchaseRecord | undefined;
-    if (startArg) {
+    if (startArg && !startArg.startsWith('login_')) {
       matchedOrder = orders.find((o) => o.orderId.toLowerCase() === startArg.toLowerCase());
     }
     if (!matchedOrder) {
@@ -960,7 +1225,8 @@ export function registerGatewayRoutes(app: Express): void {
         return (
           o.buyerChatId === chatId ||
           tg === chatId ||
-          (cleanUserLower && tg === cleanUserLower)
+          (cleanUserLower && tg === cleanUserLower) ||
+          (linkedUser && o.buyerGmail === linkedUser.gmail)
         );
       });
     }
@@ -987,7 +1253,7 @@ export function registerGatewayRoutes(app: Express): void {
         await sendTelegramLongText(
           token,
           chatId,
-          `Order ${matchedOrder.orderId} (₹${matchedOrder.amountInr}) Connect Ho Gaya Hai!\n\nAbhi Payment Verification Pending me hai. Jaise hi aapka payment approve hoga, yeh Bot bina kisi extra step ke saare real & saste panel links, basic guides aur files yahin bhej dega.`
+          `Order ${matchedOrder.orderId} (₹${matchedOrder.amountInr}) Connect Ho Gaya Hai!\n\nAbhi Owner verification pending me hai. Jaise hi Owner Bot me Approve dabayenge, saare panel links, basic guides aur files seedha yahan bhej diye jayenge.`
         );
         res.json({ ok: true });
         return;
@@ -1007,7 +1273,9 @@ export function registerGatewayRoutes(app: Express): void {
     await sendTelegramLongText(
       token,
       chatId,
-      `${store.settings.brandName} Bot Connected!\n\nAapka Telegram (${username ? '@' + username : chatId}) website se connect ho chuka hai.\nWebsite par ₹200 pay karke payment approve hote hi saare real saste panel links, basic setup guides aur files turant yahi bheje jayenge.`
+      linkedUser
+        ? `${store.settings.brandName} Bot Active Ho Gaya!\n\nWelcome ${linkedUser.name} (${linkedUser.gmail})! Aapka web login Telegram Bot se connect ho chuka hai. Website par ₹200 payment approve hote hi saare startup panel links aur files seedha yahan aayenge.`
+        : `${store.settings.brandName} Bot Connected!\n\nAapka Telegram (${username ? '@' + username : chatId}) website se connect ho chuka hai.\nWebsite par ₹200 pay karke Owner approve karte hi saare real saste panel links, basic setup guides aur files turant yahi bheje jayenge.`
     );
     res.json({ ok: true });
   });
@@ -1232,7 +1500,7 @@ export function registerGatewayRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/startup/auth', (req, res) => {
+  app.post('/api/startup/auth', async (req, res) => {
     const { mode, name, gmail, telegramId, password } = req.body as {
       mode?: 'login' | 'register';
       name?: string;
@@ -1272,6 +1540,31 @@ export function registerGatewayRoutes(app: Express): void {
     const users = Array.isArray(store.startupUsers) ? store.startupUsers : [];
     const existing = users.find((u) => u.gmail === cleanGmail);
 
+    // Ensure website-hosted Telegram Bot webhook stays live when user logs in
+    const activeToken = (store.settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    if (activeToken && activeToken.includes(':') && !store.settings.telegramBotWebhookUrl) {
+      const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+      const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
+      const wh = await registerTelegramWebhookForToken(activeToken, hostHeader, protoHeader);
+      if (wh.ok && wh.webhookUrl) {
+        store.settings.telegramBotWebhookUrl = wh.webhookUrl;
+      }
+    }
+
+    const buildBotInfoForUser = (userId: string) => {
+      const botUsername = (
+        store.settings.telegramBotUsername ||
+        process.env.TELEGRAM_BOT_USERNAME ||
+        ''
+      )
+        .replace(/^@/, '')
+        .trim();
+      const botStartLink = botUsername
+        ? `https://t.me/${botUsername}?start=${encodeURIComponent(`login_${userId}`)}`
+        : '';
+      return { botUsername, botStartLink };
+    };
+
     if (mode === 'register') {
       if (existing) {
         res.status(409).json({
@@ -1290,10 +1583,16 @@ export function registerGatewayRoutes(app: Express): void {
         lastLoginAt: nowLabel,
         createdTimestamp: Date.now(),
       };
+      if (isOwnerAdminEmail(cleanGmail) && /^-?\d+$/.test(cleanTg)) {
+        store.settings.ownerChatId = cleanTg;
+      }
       store.startupUsers = [created, ...users];
       writeStore(store);
+      const { botUsername, botStartLink } = buildBotInfoForUser(created.id);
       res.json({
         ok: true,
+        botUsername,
+        botStartLink,
         user: {
           id: created.id,
           name: created.name,
@@ -1322,14 +1621,26 @@ export function registerGatewayRoutes(app: Express): void {
 
     existing.lastLoginAt = nowLabel;
     if (cleanTg) existing.telegramId = cleanTg;
+    if (isOwnerAdminEmail(cleanGmail) && /^-?\d+$/.test(existing.telegramId || cleanTg)) {
+      store.settings.ownerChatId = (existing.telegramId || cleanTg).trim();
+    }
     store.startupUsers = users.map((u) => (u.id === existing.id ? existing : u));
     writeStore(store);
 
     const allOrders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
-    const userOrders = allOrders.filter((o) => o.buyerGmail === cleanGmail);
+    const userOrders = allOrders
+      .filter((o) => o.buyerGmail === cleanGmail)
+      .map((o) => ({
+        ...o,
+        deliveredKitText:
+          o.status === 'verified' ? buildTelegramFullKitText(store, o) : undefined,
+      }));
+    const { botUsername, botStartLink } = buildBotInfoForUser(existing.id);
 
     res.json({
       ok: true,
+      botUsername,
+      botStartLink,
       user: {
         id: existing.id,
         name: existing.name,
@@ -1519,10 +1830,14 @@ export function registerGatewayRoutes(app: Express): void {
       record.claimDeepLink = `https://t.me/${activeBotUser}?start=${encodeURIComponent(record.orderId)}`;
     }
 
+    let ownerNotified = false;
     if (isVerified) {
       const delivery = await dispatchTelegramForVerifiedOrder(store, record, body.botConfig);
       record.deliveredDirect = delivery.deliveredDirect;
       record.claimDeepLink = delivery.claimDeepLink;
+    } else {
+      const notifyRes = await notifyOwnerPendingPaymentInTelegram(store, record);
+      ownerNotified = notifyRes.sent;
     }
 
     store.startupOrders = [record, ...list.filter((o) => o.orderId !== record.orderId)];
@@ -1531,6 +1846,7 @@ export function registerGatewayRoutes(app: Express): void {
     res.json({
       ok: true,
       verified: isVerified,
+      ownerNotified,
       order: {
         ...record,
         deliveredKitText: isVerified
@@ -1746,6 +2062,7 @@ export function registerGatewayRoutes(app: Express): void {
         telegramVaultChatId: store.settings.telegramVaultChatId || '-100',
         telegramDefaultMsgIds: store.settings.telegramDefaultMsgIds || '2,3,4',
         telegramBotWebhookUrl: store.settings.telegramBotWebhookUrl || '',
+        ownerChatId: resolveOwnerTelegramChatId(store) || '',
         vaultFilesCount: Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems.length : 0,
         customDeliveryPayload: store.settings.customDeliveryPayload || '',
       },
@@ -1763,6 +2080,7 @@ export function registerGatewayRoutes(app: Express): void {
       telegramBotUsername,
       telegramVaultChatId,
       telegramDefaultMsgIds,
+      ownerChatId,
       customDeliveryPayload,
     } = req.body as {
       password?: string;
@@ -1774,6 +2092,7 @@ export function registerGatewayRoutes(app: Express): void {
       telegramBotUsername?: string;
       telegramVaultChatId?: string;
       telegramDefaultMsgIds?: string;
+      ownerChatId?: string;
       customDeliveryPayload?: string;
     };
 
@@ -1810,6 +2129,9 @@ export function registerGatewayRoutes(app: Express): void {
     if (typeof telegramDefaultMsgIds === 'string') {
       store.settings.telegramDefaultMsgIds = telegramDefaultMsgIds.trim();
     }
+    if (typeof ownerChatId === 'string') {
+      store.settings.ownerChatId = ownerChatId.trim();
+    }
     if (typeof customDeliveryPayload === 'string') {
       store.settings.customDeliveryPayload = customDeliveryPayload.trim();
     }
@@ -1845,7 +2167,40 @@ export function registerGatewayRoutes(app: Express): void {
       webhookUrl,
       webhookError: webhookError || undefined,
       botUsername: store.settings.telegramBotUsername || '',
+      ownerChatId: resolveOwnerTelegramChatId(store) || '',
     });
+  });
+
+  app.post('/api/startup/admin/test-owner-bot', async (req, res) => {
+    const { password, adminGmail } = req.body as {
+      password?: string;
+      adminGmail?: string;
+    };
+    if (!isOwnerAdminEmail(adminGmail)) {
+      res.status(403).json({ ok: false, error: 'Owner only' });
+      return;
+    }
+    const store = readStore();
+    const expected = store.settings.masterPassword || 'admin123';
+    if (typeof password !== 'string' || password.trim() !== expected) {
+      res.status(401).json({ ok: false, error: 'Invalid admin password' });
+      return;
+    }
+    const sampleOrder: StartupPurchaseRecord = {
+      orderId: `ST-TEST1`,
+      buyerName: 'Test Client',
+      buyerGmail: 'testclient@gmail.com',
+      buyerTelegram: '@testclient',
+      appFocus: 'Complete 8-App Kit',
+      utr: '123456789012',
+      amountInr: 200,
+      status: 'pending',
+      deliveredDirect: false,
+      createdAt: new Date().toLocaleString('en-IN'),
+      timestamp: Date.now(),
+    };
+    const r = await notifyOwnerPendingPaymentInTelegram(store, sampleOrder);
+    res.json({ ok: r.sent, error: r.error, ownerChatId: resolveOwnerTelegramChatId(store) || '' });
   });
 
   app.post('/api/startup/admin/order-status', async (req, res) => {

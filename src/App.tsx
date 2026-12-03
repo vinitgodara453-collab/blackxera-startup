@@ -130,7 +130,8 @@ export function App() {
 
   const handleGmailAuthSuccess = (
     user: StartupUserSession,
-    serverOrders?: ServerPurchaseOrder[]
+    serverOrders?: ServerPurchaseOrder[],
+    hasBotActivation?: boolean
   ) => {
     setCurrentUser(user);
     if (Array.isArray(serverOrders) && serverOrders.length > 0) {
@@ -160,10 +161,12 @@ export function App() {
         return Array.from(map.values());
       });
     }
-    setAuthModalOpen(false);
-    if (pendingCheckoutAfterLogin) {
-      setPendingCheckoutAfterLogin(false);
-      setCheckoutOpen(true);
+    if (!hasBotActivation) {
+      setAuthModalOpen(false);
+      if (pendingCheckoutAfterLogin) {
+        setPendingCheckoutAfterLogin(false);
+        setCheckoutOpen(true);
+      }
     }
   };
 
@@ -1146,6 +1149,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
       <GmailAuthModal
         isOpen={authModalOpen}
         currentUser={currentUser}
+        botUsername={ownerConfig.botUsername}
         pendingCheckoutAfterLogin={pendingCheckoutAfterLogin}
         onAuthSuccess={handleGmailAuthSuccess}
         onLogout={() => {
@@ -1154,6 +1158,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           setAuthModalOpen(false);
         }}
         onProceedToCheckout={() => {
+          setPendingCheckoutAfterLogin(false);
           setAuthModalOpen(false);
           setCheckoutOpen(true);
         }}
@@ -1189,10 +1194,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           ownerConfig={ownerConfig}
           currentUserGmail={currentUser?.gmail}
           localOrders={orders}
-          onSave={(updated) => {
-            setOwnerConfig(updated);
-            setOwnerOpen(false);
-          }}
+          onSave={(updated) => setOwnerConfig(updated)}
           onClose={() => setOwnerOpen(false)}
         />
       )}

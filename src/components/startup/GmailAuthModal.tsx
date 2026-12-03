@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ExternalLink,
   LogOut,
   Mail,
+  Send,
   User,
   X,
 } from 'lucide-react';
@@ -39,10 +41,12 @@ export interface ServerPurchaseOrder {
 interface GmailAuthModalProps {
   isOpen: boolean;
   currentUser: StartupUserSession | null;
+  botUsername?: string;
   pendingCheckoutAfterLogin?: boolean;
   onAuthSuccess: (
     user: StartupUserSession,
-    serverOrders?: ServerPurchaseOrder[]
+    serverOrders?: ServerPurchaseOrder[],
+    hasBotActivation?: boolean
   ) => void;
   onLogout: () => void;
   onProceedToCheckout?: () => void;
@@ -52,6 +56,7 @@ interface GmailAuthModalProps {
 export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
   isOpen,
   currentUser,
+  botUsername = '',
   pendingCheckoutAfterLogin = false,
   onAuthSuccess,
   onLogout,
@@ -65,8 +70,20 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [justLoggedInBot, setJustLoggedInBot] = useState<{
+    link: string;
+    botUsername: string;
+  } | null>(null);
 
   if (!isOpen) return null;
+
+  const cleanFallbackBot = (botUsername || '').replace(/^@/, '').trim();
+  const activeBotUsername = justLoggedInBot?.botUsername || cleanFallbackBot;
+  const activeBotLink =
+    justLoggedInBot?.link ||
+    (currentUser && cleanFallbackBot
+      ? `https://t.me/${cleanFallbackBot}?start=login_${encodeURIComponent(currentUser.id)}`
+      : '');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,6 +117,8 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
         error?: string;
         user?: StartupUserSession;
         orders?: ServerPurchaseOrder[];
+        botUsername?: string;
+        botStartLink?: string;
       };
 
       if (!res.ok || !data.ok || !data.user) {
@@ -109,7 +128,17 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
       }
 
       setPassword('');
-      onAuthSuccess(data.user, data.orders);
+      const resolvedBot = (data.botUsername || cleanFallbackBot).replace(/^@/, '').trim();
+      const resolvedLink =
+        data.botStartLink ||
+        (resolvedBot
+          ? `https://t.me/${resolvedBot}?start=login_${encodeURIComponent(data.user.id)}`
+          : '');
+
+      if (resolvedLink) {
+        setJustLoggedInBot({ link: resolvedLink, botUsername: resolvedBot });
+      }
+      onAuthSuccess(data.user, data.orders, Boolean(resolvedLink));
     } catch {
       setError('Server se connection nahi ho paya. Thodi der baad try karein.');
     } finally {
@@ -129,7 +158,10 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              setJustLoggedInBot(null);
+              onClose();
+            }}
             aria-label="Close Gmail account dialog"
             className="p-1.5 text-zinc-400 hover:text-zinc-100 rounded-lg hover:bg-zinc-900"
           >
@@ -138,7 +170,7 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
         </div>
 
         {currentUser ? (
-          <div className="p-6 space-y-5">
+          <div className="p-6 space-y-4">
             <div className="bg-black border border-zinc-800 rounded-xl p-4 space-y-2.5">
               <div className="flex items-center gap-2 text-emerald-400 text-xs font-medium">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -163,20 +195,53 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
               </div>
             </div>
 
+            {activeBotLink && (
+              <div className="bg-emerald-500/10 border border-emerald-500/35 rounded-xl p-4 space-y-2.5">
+                <div className="text-xs font-semibold text-emerald-400">
+                  Telegram Bot Web Login Se Link Karein
+                </div>
+                <p className="text-[11px] text-zinc-300 leading-relaxed">
+                  Neeche button dabakar <span className="font-mono text-zinc-100">@{activeBotUsername}</span> par <span className="font-mono text-emerald-300">Start</span> karein — aapka Bot account turant on ho jayega aur payment approve hote hi saare panel links seedha DM me aa jayenge.
+                </p>
+                <a
+                  href={activeBotLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-4 rounded-xl transition-colors"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Activate @{activeBotUsername} on Telegram</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row gap-2.5">
               {onProceedToCheckout && (
                 <button
                   type="button"
-                  onClick={onProceedToCheckout}
-                  className="flex-1 inline-flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs sm:text-sm py-2.5 px-4 rounded-xl transition-colors"
+                  onClick={() => {
+                    setJustLoggedInBot(null);
+                    onProceedToCheckout();
+                  }}
+                  className={`flex-1 inline-flex items-center justify-center gap-2 font-semibold text-xs sm:text-sm py-2.5 px-4 rounded-xl transition-colors ${
+                    activeBotLink
+                      ? 'bg-zinc-900 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-400'
+                      : 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                  }`}
                 >
-                  <span>Open ₹200 Checkout</span>
+                  <span>
+                    {pendingCheckoutAfterLogin ? 'Continue to ₹200 Payment' : 'Open ₹200 Checkout'}
+                  </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               )}
               <button
                 type="button"
-                onClick={onLogout}
+                onClick={() => {
+                  setJustLoggedInBot(null);
+                  onLogout();
+                }}
                 className="inline-flex items-center justify-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-medium py-2.5 px-4 rounded-xl transition-colors"
               >
                 <LogOut className="w-4 h-4 text-zinc-400" />
