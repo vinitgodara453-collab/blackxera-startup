@@ -59,6 +59,9 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   const [hasImapPassword, setHasImapPassword] = useState(false);
   const [webhookSecret, setWebhookSecret] = useState('bx-pay-2026');
   const [customDeliveryPayload, setCustomDeliveryPayload] = useState('');
+  const [botWebhookUrl, setBotWebhookUrl] = useState('');
+  const [vaultFilesCount, setVaultFilesCount] = useState(0);
+  const [hasServerBotToken, setHasServerBotToken] = useState(false);
   const [savingPayCfg, setSavingPayCfg] = useState(false);
   const [payCfgMsg, setPayCfgMsg] = useState('');
   const [ownerSaveMsg, setOwnerSaveMsg] = useState('');
@@ -161,6 +164,12 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
           imapEmail?: string;
           hasImapPassword?: boolean;
           webhookSecret?: string;
+          telegramBotUsername?: string;
+          hasBotToken?: boolean;
+          telegramVaultChatId?: string;
+          telegramDefaultMsgIds?: string;
+          telegramBotWebhookUrl?: string;
+          vaultFilesCount?: number;
           customDeliveryPayload?: string;
         };
       };
@@ -175,6 +184,15 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
         if (data.paymentConfig.webhookSecret) {
           setWebhookSecret(data.paymentConfig.webhookSecret);
         }
+        if (data.paymentConfig.telegramBotUsername) {
+          setForm((prev) => ({
+            ...prev,
+            botUsername: data.paymentConfig!.telegramBotUsername || prev.botUsername,
+          }));
+        }
+        setHasServerBotToken(Boolean(data.paymentConfig.hasBotToken));
+        setBotWebhookUrl(data.paymentConfig.telegramBotWebhookUrl || '');
+        setVaultFilesCount(Number(data.paymentConfig.vaultFilesCount || 0));
         setCustomDeliveryPayload(data.paymentConfig.customDeliveryPayload || '');
       }
       return { ok: true };
@@ -326,16 +344,37 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
         botUsername?: string;
         vaultInfo?: { title?: string } | null;
         vaultError?: string | null;
+        webhookConnected?: boolean;
+        webhookUrl?: string;
+        webhookError?: string;
       };
       if (!res.ok || !data.ok) {
         setBotResult({ ok: false, msg: data.error || 'Bot token invalid' });
       } else {
-        if (data.botUsername) setForm((prev) => ({ ...prev, botUsername: data.botUsername || '' }));
+        if (data.botUsername) {
+          const nextForm = { ...form, botUsername: data.botUsername || '' };
+          setForm(nextForm);
+          onSave(nextForm);
+        }
+        setHasServerBotToken(true);
+        if (data.webhookConnected && data.webhookUrl) {
+          setBotWebhookUrl(data.webhookUrl);
+        }
+        const whText = data.webhookConnected
+          ? `Direct Website Webhook Connected (${data.webhookUrl}) — zero hosting needed!`
+          : data.webhookError
+          ? `Webhook note: ${data.webhookError}`
+          : '';
         setBotResult({
           ok: !data.vaultError,
-          msg: data.vaultInfo?.title
-            ? `Bot @${data.botUsername} & Vault "${data.vaultInfo.title}" verified.`
-            : data.vaultError || `Bot @${data.botUsername} verified.`,
+          msg: [
+            data.vaultInfo?.title
+              ? `Bot @${data.botUsername} & Vault "${data.vaultInfo.title}" verified.`
+              : data.vaultError || `Bot @${data.botUsername} verified.`,
+            whText,
+          ]
+            .filter(Boolean)
+            .join(' '),
         });
       }
     } catch {
@@ -793,11 +832,30 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                     </div>
                   </div>
 
+                  {/* Zero-Hosting Website Bot Connection Banner */}
+                  <div className="bg-black border border-emerald-500/35 rounded-2xl p-4 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-emerald-400">
+                        Direct Website-Hosted Bot (Koi Termux / Server Host Nahi Karna Padega)
+                      </span>
+                      <span className="text-[11px] font-mono text-zinc-300">
+                        {botWebhookUrl
+                          ? `Webhook Connected · Bot Vault Files: ${vaultFilesCount}`
+                          : hasServerBotToken || form.botToken.trim()
+                          ? 'Save / Verify dabakar Bot ko website se connect karein'
+                          : 'Add @BotFather Token below'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      Apna Bot Token neeche daalkar <span className="text-zinc-200">Save &amp; Connect Bot</span> dabayein — website khud aapke Bot ko 24/7 chalayegi. Files dene ke 3 tarike hain (koi bhi use karein): (1) Neeche box me panel links likhein, (2) Apne files Telegram par seedha apne Bot ko forward karein (auto-save ho jayega), ya (3) Vault Channel ID + Message IDs daalein. Payment approve hote hi Bot client ko sab kuch khud bhej dega!
+                    </p>
+                  </div>
+
                   {/* Secret Panel Links & Saved Messages Kit Editor */}
                   <div className="pt-4 border-t border-zinc-800 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <label className="block text-xs font-semibold text-zinc-100">
-                        Secret Panel Links &amp; Saved Messages Kit (Buyer Ko Payment Approve Ke Baad Hi Bheja Jayega)
+                        Secret Panel Links &amp; Saved Messages Kit (Buyer Ko Payment Approve Ke Baad Bot Directly Bhejega)
                       </label>
                       <span className="text-[11px] text-emerald-400 font-medium shrink-0">
                         Hidden From Public Site
@@ -820,6 +878,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                       type="button"
                       onClick={async () => {
                         setOwnerSaveMsg('');
+                        let nextConfig = form;
                         try {
                           const r = await fetch('/api/startup/admin/payment-config', {
                             method: 'POST',
@@ -834,20 +893,40 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                               customDeliveryPayload,
                             }),
                           });
-                          const d = (await r.json()) as { ok?: boolean };
-                          setOwnerSaveMsg(
-                            d.ok
-                              ? 'Owner settings & secret Saved Messages panel links saved!'
-                              : 'Saved locally (server rejected auth).'
-                          );
+                          const d = (await r.json()) as {
+                            ok?: boolean;
+                            webhookConnected?: boolean;
+                            webhookUrl?: string;
+                            webhookError?: string;
+                            botUsername?: string;
+                          };
+                          if (d.ok) {
+                            if (d.botUsername) {
+                              nextConfig = { ...form, botUsername: d.botUsername };
+                              setForm(nextConfig);
+                            }
+                            if (d.webhookConnected && d.webhookUrl) {
+                              setBotWebhookUrl(d.webhookUrl);
+                            }
+                            setHasServerBotToken(Boolean(form.botToken.trim() || hasServerBotToken));
+                            setOwnerSaveMsg(
+                              d.webhookConnected
+                                ? `Saved & Bot @${d.botUsername || form.botUsername} connected live to website (no hosting needed)!`
+                                : d.webhookError
+                                ? `Saved! (${d.webhookError})`
+                                : 'Owner settings & secret panel links saved!'
+                            );
+                          } else {
+                            setOwnerSaveMsg('Saved locally (server rejected auth).');
+                          }
                         } catch {
                           setOwnerSaveMsg('Saved locally.');
                         }
-                        onSave(form);
+                        onSave(nextConfig);
                       }}
                       className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-5 rounded-xl"
                     >
-                      Save Owner &amp; Panel Delivery Settings
+                      Save &amp; Connect Bot to Website
                     </button>
                     <button
                       type="button"
@@ -860,7 +939,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                           checkingBot ? 'animate-spin' : ''
                         }`}
                       />
-                      <span>Verify Bot &amp; Vault Live</span>
+                      <span>Verify &amp; Connect Webhook Live</span>
                     </button>
                     {ownerSaveMsg && (
                       <span className="text-xs text-emerald-400">{ownerSaveMsg}</span>
@@ -1004,8 +1083,8 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
 
                   <div className="pt-3 border-t border-zinc-800 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-zinc-200">
-                        Direct Saved Messages Userbot (saved_delivery.py)
+                      <span className="text-xs font-semibold text-zinc-400">
+                        Optional Offline Userbot (Only If Not Using Website-Connected Bot Above)
                       </span>
                       <div className="flex gap-2">
                         <button

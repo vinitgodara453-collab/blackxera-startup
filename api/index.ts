@@ -62,11 +62,26 @@ interface PaymentAlertRecord {
   receivedAt: number;
 }
 
+interface TelegramSubscriberRecord {
+  chatId: string;
+  username: string;
+  firstName: string;
+  updatedAt: number;
+}
+
+interface TelegramVaultItemRecord {
+  chatId: string;
+  messageId: number;
+  label?: string;
+  addedAt: number;
+}
+
 interface StartupPurchaseRecord {
   orderId: string;
   buyerName: string;
   buyerGmail: string;
   buyerTelegram: string;
+  buyerChatId?: string;
   appFocus: string;
   utr: string;
   amountInr: number;
@@ -83,6 +98,8 @@ interface HubStore {
   keys: KeyRecord[];
   customApis: CustomApiRecord[];
   pendingDeliveries?: PendingTelegramDelivery[];
+  telegramSubscribers?: TelegramSubscriberRecord[];
+  telegramVaultItems?: TelegramVaultItemRecord[];
   startupUsers?: StartupAccountRecord[];
   startupOrders?: StartupPurchaseRecord[];
   paymentAlerts?: PaymentAlertRecord[];
@@ -100,6 +117,7 @@ interface HubStore {
     telegramBotUsername?: string;
     telegramVaultChatId?: string;
     telegramDefaultMsgIds?: string;
+    telegramBotWebhookUrl?: string;
     customDeliveryPayload?: string;
   };
 }
@@ -108,6 +126,8 @@ const DEFAULT_STORE: HubStore = {
   keys: [],
   customApis: [],
   pendingDeliveries: [],
+  telegramSubscribers: [],
+  telegramVaultItems: [],
   startupUsers: [],
   startupOrders: [],
   paymentAlerts: [],
@@ -125,6 +145,7 @@ const DEFAULT_STORE: HubStore = {
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME || 'BlackXeraDeliveryBot',
     telegramVaultChatId: process.env.TELEGRAM_VAULT_CHAT_ID || '-100',
     telegramDefaultMsgIds: process.env.TELEGRAM_DEFAULT_MSG_IDS || '2,3,4',
+    telegramBotWebhookUrl: '',
     customDeliveryPayload: '',
   },
 };
@@ -302,6 +323,112 @@ function buildTelegramFullKitText(store: HubStore, order: StartupPurchaseRecord)
   );
 }
 
+async function sendTelegramLongText(
+  token: string,
+  chatId: string,
+  fullText: string
+): Promise<boolean> {
+  if (!token || !chatId || !fullText) return false;
+  const maxChunk = 3800;
+  const lines = fullText.split('\n');
+  const chunks: string[] = [];
+  let buf = '';
+
+  for (const line of lines) {
+    if (buf.length + line.length + 1 > maxChunk) {
+      if (buf) chunks.push(buf);
+      if (line.length > maxChunk) {
+        for (let i = 0; i < line.length; i += maxChunk) {
+          chunks.push(line.slice(i, i + maxChunk));
+        }
+        buf = '';
+      } else {
+        buf = line;
+      }
+    } else {
+      buf = buf ? `${buf}\n${line}` : line;
+    }
+  }
+  if (buf) chunks.push(buf);
+
+  let anySent = false;
+  for (const chunk of chunks) {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: chunk }),
+    }).catch(() => null);
+    if (res) {
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
+      if (data.ok) {
+        anySent = true;
+      } else if (!anySent) {
+        return false;
+      }
+    }
+  }
+  return anySent;
+}
+
+function resolveBuyerTelegramChatId(
+  store: HubStore,
+  order: StartupPurchaseRecord
+): string | null {
+  if (order.buyerChatId && /^-?\d+$/.test(order.buyerChatId.trim())) {
+    return order.buyerChatId.trim();
+  }
+  const raw = (order.buyerTelegram || '').trim();
+  if (/^-?\d+$/.test(raw)) {
+    return raw;
+  }
+  const cleanUser = raw.replace(/^@/, '').toLowerCase();
+  if (!cleanUser) return null;
+  const subs = Array.isArray(store.telegramSubscribers) ? store.telegramSubscribers : [];
+  const match = subs.find((s) => s.username && s.username.toLowerCase() === cleanUser);
+  return match ? match.chatId : null;
+}
+
+async function registerTelegramWebhookForToken(
+  token: string,
+  reqHostHeader?: string,
+  forwardedProto?: string
+): Promise<{ ok: boolean; webhookUrl?: string; error?: string }> {
+  if (!token || !token.includes(':')) {
+    return { ok: false, error: 'Missing valid bot token' };
+  }
+  const host = (reqHostHeader || '').split(',')[0].trim();
+  if (!host || host.includes('localhost') || host.includes('127.0.0.1')) {
+    return {
+      ok: false,
+      error: 'Deploy to HTTPS live URL (blackxera-startup.vercel.app) to register webhook.',
+    };
+  }
+  const proto = (forwardedProto || 'https').split(',')[0].trim() || 'https';
+  const webhookUrl = `${proto}://${host}/api/telegram/bot-webhook`;
+  try {
+    const whRes = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: webhookUrl,
+        allowed_updates: ['message', 'channel_post'],
+        drop_pending_updates: false,
+      }),
+    });
+    const whData = (await whRes.json()) as { ok?: boolean; description?: string };
+    if (!whData.ok) {
+      return { ok: false, webhookUrl, error: whData.description || 'setWebhook rejected' };
+    }
+    return { ok: true, webhookUrl };
+  } catch (err) {
+    return {
+      ok: false,
+      webhookUrl,
+      error: err instanceof Error ? err.message : 'Telegram setWebhook failed',
+    };
+  }
+}
+
 async function dispatchTelegramForVerifiedOrder(
   store: HubStore,
   order: StartupPurchaseRecord,
@@ -311,7 +438,7 @@ async function dispatchTelegramForVerifiedOrder(
     vaultChatId?: string;
     messageIds?: string;
   }
-): Promise<{ deliveredDirect: boolean; claimDeepLink: string }> {
+): Promise<{ deliveredDirect: boolean; claimDeepLink: string; chatId?: string }> {
   const cleanToken = (
     botOverrides?.botToken ||
     store.settings.telegramBotToken ||
@@ -360,36 +487,40 @@ async function dispatchTelegramForVerifiedOrder(
   };
 
   let deliveredDirect = false;
+  const resolvedChatId = resolveBuyerTelegramChatId(store, order);
 
-  if (cleanToken && cleanToken.includes(':') && /^-?\d+$/.test(order.buyerTelegram)) {
-    try {
-      const sendRes = await fetch(`https://api.telegram.org/bot${cleanToken}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: order.buyerTelegram,
-          text: fullKitText,
-        }),
-      });
-      const sendData = (await sendRes.json()) as { ok?: boolean };
-      if (sendData.ok) {
-        deliveredDirect = true;
-        if (cleanVault && cleanVault !== '-100') {
-          for (const msgId of parsedIds) {
-            await fetch(`https://api.telegram.org/bot${cleanToken}/copyMessage`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: order.buyerTelegram,
-                from_chat_id: cleanVault,
-                message_id: Number(msgId),
-              }),
-            }).catch(() => undefined);
-          }
+  if (cleanToken && cleanToken.includes(':') && resolvedChatId) {
+    order.buyerChatId = resolvedChatId;
+    const sentText = await sendTelegramLongText(cleanToken, resolvedChatId, fullKitText);
+    if (sentText) {
+      deliveredDirect = true;
+      if (cleanVault && cleanVault !== '-100') {
+        for (const msgId of parsedIds) {
+          await fetch(`https://api.telegram.org/bot${cleanToken}/copyMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: resolvedChatId,
+              from_chat_id: cleanVault,
+              message_id: Number(msgId),
+            }),
+          }).catch(() => undefined);
         }
       }
-    } catch {
-      deliveredDirect = false;
+      const directVaultItems = Array.isArray(store.telegramVaultItems)
+        ? store.telegramVaultItems
+        : [];
+      for (const item of directVaultItems) {
+        await fetch(`https://api.telegram.org/bot${cleanToken}/copyMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: resolvedChatId,
+            from_chat_id: item.chatId,
+            message_id: item.messageId,
+          }),
+        }).catch(() => undefined);
+      }
     }
   }
 
@@ -399,7 +530,7 @@ async function dispatchTelegramForVerifiedOrder(
     ...pendingList.filter((d) => d.orderId !== order.orderId),
   ].slice(0, 100);
 
-  return { deliveredDirect, claimDeepLink };
+  return { deliveredDirect, claimDeepLink, chatId: resolvedChatId || undefined };
 }
 
 const app = express();
@@ -633,12 +764,26 @@ app.post('/api/telegram/verify-bot', async (req, res) => {
       }
     }
 
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
+    const wh = await registerTelegramWebhookForToken(token, hostHeader, protoHeader);
+
+    const store = readStore();
+    store.settings.telegramBotToken = token;
+    if (meData.result.username) store.settings.telegramBotUsername = meData.result.username;
+    if (cleanVault) store.settings.telegramVaultChatId = cleanVault;
+    if (wh.ok && wh.webhookUrl) store.settings.telegramBotWebhookUrl = wh.webhookUrl;
+    writeStore(store);
+
     res.json({
       ok: true,
       botUsername: meData.result.username || '',
       botName: meData.result.first_name || '',
       vaultInfo,
       vaultError,
+      webhookConnected: wh.ok,
+      webhookUrl: wh.webhookUrl,
+      webhookError: wh.error,
     });
   } catch (err) {
     res.status(502).json({
@@ -646,6 +791,219 @@ app.post('/api/telegram/verify-bot', async (req, res) => {
       error: err instanceof Error ? err.message : 'Telegram API unreachable',
     });
   }
+});
+
+// Website-hosted Telegram Bot Webhook (no Termux/Python hosting required)
+app.post('/api/telegram/bot-webhook', async (req, res) => {
+  const update = (req.body || {}) as {
+    message?: {
+      message_id: number;
+      text?: string;
+      caption?: string;
+      chat: { id: number; type?: string; username?: string };
+      from?: { id: number; username?: string; first_name?: string };
+      document?: { file_name?: string };
+      video?: unknown;
+      photo?: unknown;
+      audio?: unknown;
+    };
+    channel_post?: {
+      message_id: number;
+      chat: { id: number; title?: string };
+      caption?: string;
+      text?: string;
+    };
+  };
+
+  const store = readStore();
+  const token = (
+    store.settings.telegramBotToken ||
+    process.env.TELEGRAM_BOT_TOKEN ||
+    ''
+  ).trim();
+
+  if (!token || !token.includes(':')) {
+    res.json({ ok: true });
+    return;
+  }
+
+  if (update.channel_post) {
+    const postChatId = String(update.channel_post.chat.id);
+    const configuredVault = (store.settings.telegramVaultChatId || '').trim();
+    if (configuredVault && configuredVault !== '-100' && postChatId === configuredVault) {
+      const items = Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems : [];
+      if (!items.some((it) => it.chatId === postChatId && it.messageId === update.channel_post!.message_id)) {
+        store.telegramVaultItems = [
+          ...items,
+          {
+            chatId: postChatId,
+            messageId: update.channel_post.message_id,
+            label: (update.channel_post.caption || update.channel_post.text || 'Vault Post').slice(0, 60),
+            addedAt: Date.now(),
+          },
+        ].slice(-50);
+        writeStore(store);
+      }
+    }
+    res.json({ ok: true });
+    return;
+  }
+
+  const msg = update.message;
+  if (!msg || !msg.chat) {
+    res.json({ ok: true });
+    return;
+  }
+
+  const chatId = String(msg.chat.id);
+  const username = (msg.from?.username || msg.chat.username || '').trim();
+  const cleanUserLower = username.toLowerCase();
+  const firstName = (msg.from?.first_name || '').trim();
+  const text = (msg.text || '').trim();
+
+  const subs = Array.isArray(store.telegramSubscribers) ? store.telegramSubscribers : [];
+  const nextSub: TelegramSubscriberRecord = {
+    chatId,
+    username: cleanUserLower,
+    firstName,
+    updatedAt: Date.now(),
+  };
+  store.telegramSubscribers = [
+    nextSub,
+    ...subs.filter((s) => s.chatId !== chatId),
+  ].slice(0, 500);
+
+  const ownerUserClean = (store.settings.ownerHandle || '@DEVELOPERxEra')
+    .replace(/^@/, '')
+    .trim()
+    .toLowerCase();
+  const isOwnerSender = Boolean(cleanUserLower && ownerUserClean && cleanUserLower === ownerUserClean);
+
+  if (isOwnerSender) {
+    if (text.toLowerCase().startsWith('/clearvault')) {
+      store.telegramVaultItems = [];
+      writeStore(store);
+      await sendTelegramLongText(
+        token,
+        chatId,
+        'Bot Vault clear ho gaya hai. Ab jo files/messages aap is Bot ko forward/send karenge wo verified buyers ko auto-send hongi.'
+      );
+      res.json({ ok: true });
+      return;
+    }
+
+    if (text.toLowerCase().startsWith('/vault')) {
+      const items = Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems : [];
+      const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+      const verifiedCount = orders.filter((o) => o.status === 'verified').length;
+      const pendingCount = orders.filter((o) => o.status === 'pending').length;
+      await sendTelegramLongText(
+        token,
+        chatId,
+        `Website Bot Live Status:\n- Bot Saved Vault Items: ${items.length}\n- Verified Buyers: ${verifiedCount}\n- Pending Orders: ${pendingCount}\n\nApne Saved Messages se koi bhi PDF, ZIP, Video ya Message seedha is Bot ko forward karein — auto-save ho jayega (use /clearvault to reset).`
+      );
+      writeStore(store);
+      res.json({ ok: true });
+      return;
+    }
+
+    const hasAttachment = Boolean(msg.document || msg.video || msg.photo || msg.audio);
+    if (hasAttachment || (text && !text.startsWith('/'))) {
+      const items = Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems : [];
+      const nextItem: TelegramVaultItemRecord = {
+        chatId,
+        messageId: msg.message_id,
+        label: (msg.document?.file_name || msg.caption || text || 'Vault Item').slice(0, 60),
+        addedAt: Date.now(),
+      };
+      store.telegramVaultItems = [...items, nextItem].slice(-50);
+      writeStore(store);
+      await sendTelegramLongText(
+        token,
+        chatId,
+        `Added to Website Bot Vault! Total files/items saved: ${store.telegramVaultItems.length}.\nJaise hi kisi buyer ka ₹200 payment approve hoga, website bot yeh sab + full panel links turant client ko bhej dega (no hosting needed).`
+      );
+      res.json({ ok: true });
+      return;
+    }
+  }
+
+  if (text.toLowerCase().startsWith('/myid')) {
+    writeStore(store);
+    await sendTelegramLongText(
+      token,
+      chatId,
+      `Your Telegram Chat ID: ${chatId}\nUsername: ${username ? '@' + username : 'Not set'}`
+    );
+    res.json({ ok: true });
+    return;
+  }
+
+  const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+  const startArg = text.toLowerCase().startsWith('/start')
+    ? text.replace(/^\/start\s*/i, '').trim()
+    : '';
+
+  let matchedOrder: StartupPurchaseRecord | undefined;
+  if (startArg) {
+    matchedOrder = orders.find((o) => o.orderId.toLowerCase() === startArg.toLowerCase());
+  }
+  if (!matchedOrder) {
+    matchedOrder = orders.find((o) => {
+      const tg = (o.buyerTelegram || '').trim().toLowerCase().replace(/^@/, '');
+      return (
+        o.buyerChatId === chatId ||
+        tg === chatId ||
+        (cleanUserLower && tg === cleanUserLower)
+      );
+    });
+  }
+
+  if (matchedOrder) {
+    matchedOrder.buyerChatId = chatId;
+    if (matchedOrder.status === 'verified') {
+      const delivery = await dispatchTelegramForVerifiedOrder(store, matchedOrder);
+      matchedOrder.deliveredDirect = delivery.deliveredDirect;
+      matchedOrder.claimDeepLink = delivery.claimDeepLink;
+      store.startupOrders = orders.map((o) =>
+        o.orderId === matchedOrder!.orderId ? matchedOrder! : o
+      );
+      writeStore(store);
+      res.json({ ok: true });
+      return;
+    }
+
+    if (matchedOrder.status === 'pending') {
+      store.startupOrders = orders.map((o) =>
+        o.orderId === matchedOrder!.orderId ? matchedOrder! : o
+      );
+      writeStore(store);
+      await sendTelegramLongText(
+        token,
+        chatId,
+        `Order ${matchedOrder.orderId} (₹${matchedOrder.amountInr}) Connect Ho Gaya Hai!\n\nAbhi Payment Verification Pending me hai. Jaise hi aapka payment approve hoga, yeh Bot bina kisi extra step ke saare real & saste panel links, basic guides aur files yahin bhej dega.`
+      );
+      res.json({ ok: true });
+      return;
+    }
+
+    writeStore(store);
+    await sendTelegramLongText(
+      token,
+      chatId,
+      `Order ${matchedOrder.orderId} approve nahi hua (${matchedOrder.verificationNote || 'Payment not verified'}). Help ke liye ${store.settings.ownerHandle} par message karein.`
+    );
+    res.json({ ok: true });
+    return;
+  }
+
+  writeStore(store);
+  await sendTelegramLongText(
+    token,
+    chatId,
+    `${store.settings.brandName} Bot Connected!\n\nAapka Telegram (${username ? '@' + username : chatId}) website se connect ho chuka hai.\nWebsite par ₹200 pay karke payment approve hote hi saare real saste panel links, basic setup guides aur files turant yahi bheje jayenge.`
+  );
+  res.json({ ok: true });
 });
 
 app.post('/api/telegram/auto-deliver', async (req, res) => {
@@ -979,6 +1337,30 @@ app.post('/api/startup/auth', (req, res) => {
   });
 });
 
+app.get('/api/startup/public-bot', (_req, res) => {
+  const store = readStore();
+  const hasToken = Boolean(
+    (store.settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '').trim()
+  );
+  const botUsername = (
+    store.settings.telegramBotUsername ||
+    process.env.TELEGRAM_BOT_USERNAME ||
+    ''
+  )
+    .replace(/^@/, '')
+    .trim();
+  const vaultFilesCount = Array.isArray(store.telegramVaultItems)
+    ? store.telegramVaultItems.length
+    : 0;
+  res.json({
+    ok: true,
+    botUsername,
+    botConnected: hasToken,
+    webhookUrl: store.settings.telegramBotWebhookUrl || '',
+    vaultFilesCount,
+  });
+});
+
 app.post('/api/startup/orders', async (req, res) => {
   const body = req.body as Partial<StartupPurchaseRecord> & {
     botConfig?: {
@@ -1081,6 +1463,19 @@ app.post('/api/startup/orders', async (req, res) => {
 
   const isVerified = matchedMethod !== 'none';
 
+  if (body.botConfig?.botToken && !store.settings.telegramBotToken) {
+    store.settings.telegramBotToken = body.botConfig.botToken.trim();
+  }
+  if (body.botConfig?.botUsername && !store.settings.telegramBotUsername) {
+    store.settings.telegramBotUsername = body.botConfig.botUsername.replace(/^@/, '').trim();
+  }
+  if (body.botConfig?.vaultChatId && (!store.settings.telegramVaultChatId || store.settings.telegramVaultChatId === '-100')) {
+    store.settings.telegramVaultChatId = body.botConfig.vaultChatId.trim();
+  }
+  if (body.botConfig?.messageIds && !store.settings.telegramDefaultMsgIds) {
+    store.settings.telegramDefaultMsgIds = body.botConfig.messageIds.trim();
+  }
+
   const record: StartupPurchaseRecord = {
     orderId: targetOrderId,
     buyerName: (body.buyerName || cleanGmail.split('@')[0]).trim(),
@@ -1097,6 +1492,23 @@ app.post('/api/startup/orders', async (req, res) => {
     createdAt: body.createdAt || nowLabel,
     timestamp: Date.now(),
   };
+
+  const knownChatId = resolveBuyerTelegramChatId(store, record);
+  if (knownChatId) {
+    record.buyerChatId = knownChatId;
+  }
+
+  const activeBotUser = (
+    body.botConfig?.botUsername ||
+    store.settings.telegramBotUsername ||
+    process.env.TELEGRAM_BOT_USERNAME ||
+    ''
+  )
+    .replace(/^@/, '')
+    .trim();
+  if (activeBotUser) {
+    record.claimDeepLink = `https://t.me/${activeBotUser}?start=${encodeURIComponent(record.orderId)}`;
+  }
 
   if (isVerified) {
     const delivery = await dispatchTelegramForVerifiedOrder(store, record, body.botConfig);
@@ -1324,12 +1736,14 @@ app.post('/api/startup/admin/ledger', (req, res) => {
       hasBotToken: Boolean(store.settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN),
       telegramVaultChatId: store.settings.telegramVaultChatId || '-100',
       telegramDefaultMsgIds: store.settings.telegramDefaultMsgIds || '2,3,4',
+      telegramBotWebhookUrl: store.settings.telegramBotWebhookUrl || '',
+      vaultFilesCount: Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems.length : 0,
       customDeliveryPayload: store.settings.customDeliveryPayload || '',
     },
   });
 });
 
-app.post('/api/startup/admin/payment-config', (req, res) => {
+app.post('/api/startup/admin/payment-config', async (req, res) => {
   const {
     password,
     adminGmail,
@@ -1379,7 +1793,7 @@ app.post('/api/startup/admin/payment-config', (req, res) => {
     store.settings.telegramBotToken = telegramBotToken.trim();
   }
   if (typeof telegramBotUsername === 'string') {
-    store.settings.telegramBotUsername = telegramBotUsername.trim();
+    store.settings.telegramBotUsername = telegramBotUsername.replace(/^@/, '').trim();
   }
   if (typeof telegramVaultChatId === 'string') {
     store.settings.telegramVaultChatId = telegramVaultChatId.trim();
@@ -1391,8 +1805,37 @@ app.post('/api/startup/admin/payment-config', (req, res) => {
     store.settings.customDeliveryPayload = customDeliveryPayload.trim();
   }
 
+  let webhookConnected = false;
+  let webhookUrl = store.settings.telegramBotWebhookUrl || '';
+  let webhookError = '';
+  const activeToken = (store.settings.telegramBotToken || '').trim();
+  if (activeToken && activeToken.includes(':')) {
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
+    const wh = await registerTelegramWebhookForToken(activeToken, hostHeader, protoHeader);
+    webhookConnected = wh.ok;
+    if (wh.webhookUrl) webhookUrl = wh.webhookUrl;
+    if (wh.ok && wh.webhookUrl) store.settings.telegramBotWebhookUrl = wh.webhookUrl;
+    if (wh.error) webhookError = wh.error;
+
+    if (!store.settings.telegramBotUsername) {
+      const me = await fetch(`https://api.telegram.org/bot${activeToken}/getMe`)
+        .then((r) => r.json())
+        .catch(() => null) as { ok?: boolean; result?: { username?: string } } | null;
+      if (me?.ok && me.result?.username) {
+        store.settings.telegramBotUsername = me.result.username;
+      }
+    }
+  }
+
   writeStore(store);
-  res.json({ ok: true });
+  res.json({
+    ok: true,
+    webhookConnected,
+    webhookUrl,
+    webhookError: webhookError || undefined,
+    botUsername: store.settings.telegramBotUsername || '',
+  });
 });
 
 app.post('/api/startup/admin/order-status', async (req, res) => {

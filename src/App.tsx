@@ -91,6 +91,21 @@ export function App() {
   }, [activeApp]);
 
   useEffect(() => {
+    fetch('/api/startup/public-bot')
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; botUsername?: string }) => {
+        if (d.ok && d.botUsername) {
+          setOwnerConfig((prev) =>
+            prev.botUsername === d.botUsername
+              ? prev
+              : { ...prev, botUsername: d.botUsername! }
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
     try {
       localStorage.setItem(STORAGE_OWNER, JSON.stringify(ownerConfig));
       localStorage.setItem(STORAGE_ORDERS, JSON.stringify(orders));
@@ -774,17 +789,17 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           </button>
         </section>
 
-        {/* SECTION 3: SAVED MESSAGES AUTO-DELIVERY + ₹200 COMPLETE KIT */}
+        {/* SECTION 3: WEBSITE-CONNECTED BOT AUTO-DELIVERY + ₹200 COMPLETE KIT */}
         <section id="auto-delivery" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-6 sm:p-8 space-y-5">
             <div className="flex items-center gap-3">
               <RealAppIcon brand="telegram" className="w-9 h-9 shrink-0" />
               <div>
                 <div className="text-xs font-medium text-emerald-400">
-                  Automatic Buyer Fulfillment
+                  Direct Website-Connected Bot · Zero Extra Hosting
                 </div>
                 <h2 className="font-display text-xl font-bold text-zinc-100">
-                  Buy Karte Hi Saved Messages Se Auto-Send Kaise Chalta Hai
+                  Buy Karte Hi Bot Khud Client Ko Sab Kuch Kaise Bhejta Hai
                 </h2>
               </div>
             </div>
@@ -792,47 +807,44 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             <div className="divide-y divide-zinc-800/80 text-xs sm:text-sm">
               <div className="py-3.5 space-y-1">
                 <div className="font-semibold text-zinc-100">
-                  Step 1: Apne Files Saved Messages Ya Private Vault Me Rakhein
+                  Step 1: Website Admin Panel Me Apna Bot Token Add Karein (Zero Hosting)
                 </div>
                 <p className="text-zinc-400 leading-relaxed">
-                  Jo bhi bot code, TData zip, PDF guide ya setup video sell karna hai, use apne Telegram account ke <span className="text-zinc-200">Saved Messages (&ldquo;me&rdquo;)</span> ya ek Private Vault Channel me daal dein.
+                  Alag se Termux, Python ya VPS host karne ki zaroorat nahi hai. Sirf apna <span className="text-zinc-200">@BotFather token</span> website ke Admin Panel me save karein — website khud <span className="font-mono text-emerald-400">Telegram Webhook</span> se 24/7 bot chalati hai.
                 </p>
               </div>
               <div className="py-3.5 space-y-1">
                 <div className="font-semibold text-zinc-100">
-                  Step 2: Website Par ₹{price} Payment &rarr; Auto Webhook Trigger
+                  Step 2: Files Seedha Bot DM Ya Vault Channel Me Daalein
                 </div>
                 <p className="text-zinc-400 leading-relaxed">
-                  Jaise hi buyer apna Telegram Chat ID / @username aur ₹{price} UTR submit karta hai, website backend <span className="font-mono text-emerald-400">/api/telegram/auto-deliver</span> call karke Telegram Bot API ya aapke Saved Messages forwarder ko turant trigger karta hai.
+                  Jo bhi panels ke links, guides, ZIP ya files client ko deni hain, wo seedha Admin Panel box me likh dein ya apne Telegram se seedha apne Bot ko forward karein — auto-save ho jayega.
                 </p>
               </div>
               <div className="py-3.5 space-y-1">
                 <div className="font-semibold text-zinc-100">
-                  Step 3: Buyer Ke Telegram Par Instant Delivery
+                  Step 3: ₹{price} Payment Approve Hote Hi Bot Client Ko Sab Bhej Deta Hai
                 </div>
                 <p className="text-zinc-400 leading-relaxed">
-                  Agar owner ne Bot Vault on kiya hai to buyer 1-click <span className="text-emerald-400">Claim Files on Telegram</span> link se turant file paa leta hai, ya Python Saved Messages script seedha aapke account se buyer ko forward kar deti hai.
+                  Jaise hi buyer ka payment approve hota hai (Auto IMAP/Webhook ya Admin Approve), website se connect Bot turant client ke Telegram DM me <span className="text-emerald-400">sabhi panel links, basic guides aur files</span> seedha bhej deta hai.
                 </p>
               </div>
             </div>
 
-            <div className="bg-black border border-zinc-800 rounded-xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-mono text-zinc-300">saved_delivery.py (Included in ₹{price} Kit)</span>
-                <button
-                  type="button"
-                  onClick={() => copySnippet('savedpy', savedDispatcherSnippet)}
-                  className="inline-flex items-center gap-1 text-emerald-400 font-medium"
-                >
-                  {copiedId === 'savedpy' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedId === 'savedpy' ? 'Copied' : 'Copy Script'}</span>
-                </button>
+            <div className="bg-black border border-zinc-800 rounded-xl p-4 space-y-2">
+              <div className="text-xs font-semibold text-emerald-400">
+                Direct Website Bot Highlights (No Server / Python Needed)
               </div>
-              <pre className="text-[11px] font-mono text-zinc-400 overflow-x-auto max-h-40 leading-relaxed">
-                {unlocked
-                  ? savedDispatcherSnippet
-                  : `# Complete Saved Messages forwarder unlocks right here & on Telegram after ₹${price} confirmation.\n${savedDispatcherSnippet.split('\n').slice(0, 6).join('\n')}\n# ...`}
-              </pre>
+              <ul className="space-y-1.5 text-xs text-zinc-300">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>Buyer sirf 1 baar Bot par <span className="font-mono text-zinc-100">/start</span> dabata hai aur Chat ID automatically order se link ho jaati hai.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>Payment approve hote hi Bot bina kisi manual click ke saare panel links + files client ke chat &amp; Saved Messages ke liye bhej deta hai.</span>
+                </li>
+              </ul>
             </div>
           </div>
 
@@ -855,12 +867,12 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                 Ek baar ₹{price} pay karein aur apna pura digital selling startup aaj hi start karein:
               </p>
 
-                  <ul className="space-y-2.5 text-xs sm:text-sm text-zinc-200">
+              <ul className="space-y-2.5 text-xs sm:text-sm text-zinc-200">
                 {[
                   'All 8 Apps Step-by-Step Guide (Telegram, IG, WA, YT, FB, X, Discord, Gmail)',
-                  'Real & Saste Panels ke Direct Links + Basic Setup (Sent Privately in TG / Saved Messages)',
+                  'Real & Saste Panels ke Direct Links + Basic Setup (Sent Privately by Bot on Approve)',
                   'TG Account Panel Use Guide (TData, Session JSON, 2FA, Proxy)',
-                  'Saved Messages Auto-Delivery Python Script + Private Vault Setup',
+                  'Website-Connected Telegram Bot Auto-Delivery (Zero Extra Hosting Needed)',
                   'Strict ₹200 QR Payment Check + Instant Verified Telegram Delivery',
                 ].map((line) => (
                   <li key={line} className="flex items-start gap-2.5">
@@ -993,21 +1005,39 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                     <span className="font-mono">UTR {pendingOrders[0].utr}</span>
                   </div>
                   <p className="text-zinc-400 leading-relaxed">
-                    Payment receive confirm hone par hi kit unlock hogi. Status check karein:
+                    Payment receive confirm hote hi Bot aapko sabhi panel links aur files turant bhej dega:
                   </p>
-                  <button
-                    type="button"
-                    disabled={checkingPendingId === pendingOrders[0].orderId}
-                    onClick={() => refreshOrderStatus(pendingOrders[0].orderId)}
-                    className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        checkingPendingId === pendingOrders[0].orderId ? 'animate-spin' : ''
-                      }`}
-                    />
-                    <span>Check Payment Approval Now</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={checkingPendingId === pendingOrders[0].orderId}
+                      onClick={() => refreshOrderStatus(pendingOrders[0].orderId)}
+                      className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          checkingPendingId === pendingOrders[0].orderId ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>Check Payment Approval Now</span>
+                    </button>
+                    {(pendingOrders[0].claimDeepLink || ownerConfig.botUsername) && (
+                      <a
+                        href={
+                          pendingOrders[0].claimDeepLink ||
+                          `https://t.me/${ownerConfig.botUsername.replace(/^@/, '')}?start=${encodeURIComponent(
+                            pendingOrders[0].orderId
+                          )}`
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>Connect Bot (/start)</span>
+                      </a>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

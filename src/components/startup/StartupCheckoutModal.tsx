@@ -408,6 +408,23 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                     <RefreshCw className={`w-4 h-4 ${checkingStatus ? 'animate-spin' : ''}`} />
                     <span>{checkingStatus ? 'Checking...' : 'Check Payment Status'}</span>
                   </button>
+                  {(receipt.claimDeepLink || ownerConfig.botUsername) && (
+                    <a
+                      href={
+                        receipt.claimDeepLink ||
+                        `https://t.me/${ownerConfig.botUsername.replace(/^@/, '')}?start=${encodeURIComponent(
+                          receipt.orderId
+                        )}`
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-400 text-xs sm:text-sm font-medium py-2.5 px-4 rounded-xl"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Start Bot (Auto-Send On Approve)</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
                   <a
                     href={ownerConfig.supportTelegram}
                     target="_blank"
