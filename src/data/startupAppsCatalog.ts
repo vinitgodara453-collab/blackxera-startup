@@ -49,7 +49,7 @@ export const DEFAULT_STARTUP_OWNER: StartupOwnerConfig = {
   supportTelegram: 'https://t.me/DEVELOPERxEra',
   channelTelegram: 'https://t.me/DEVELOPERxEra',
   botToken: '',
-  botUsername: '',
+  botUsername: 'BlackXeraDeliveryBot',
   vaultChatId: '-100',
   defaultMessageIds: '2,3,4',
   broadcastChannels: '',

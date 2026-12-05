@@ -66,10 +66,10 @@ function readStorage<T>(key: string, fallback: T): T {
 export function App() {
   const [ownerConfig, setOwnerConfig] = useState<StartupOwnerConfig>(() => {
     const saved = readStorage(STORAGE_OWNER, DEFAULT_STARTUP_OWNER);
-    if (saved.botUsername === 'BlackXeraDeliveryBot') {
-      return { ...saved, botUsername: '' };
-    }
-    return saved;
+    return {
+      ...saved,
+      botUsername: saved.botUsername?.trim() || 'BlackXeraDeliveryBot',
+    };
   });
   const [orders, setOrders] = useState<StartupOrderReceipt[]>(() =>
     readStorage(STORAGE_ORDERS, [])

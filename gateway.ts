@@ -157,7 +157,7 @@ const DEFAULT_STORE: HubStore = {
     imapAppPassword: process.env.IMAP_APP_PASSWORD || '',
     webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || 'bx-pay-2026',
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
-    telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME || '',
+    telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME || 'BlackXeraDeliveryBot',
     telegramVaultChatId: process.env.TELEGRAM_VAULT_CHAT_ID || '-100',
     telegramDefaultMsgIds: process.env.TELEGRAM_DEFAULT_MSG_IDS || '2,3,4',
     telegramBotWebhookUrl: '',
@@ -1041,25 +1041,26 @@ async function sendOwnerCommandMenu(
 }
 
 async function sendUnlockedKitAndBotMenu(token: string, chatId: string): Promise<void> {
+  const sig = signChatAccess(chatId);
   await sendTelegramMessageWithMarkup(
     token,
     chatId,
     `📦 All 6 BlackX Era .py Files & Panels Ready!\nKisi bhi bot file ko turant re-download karne ya Termux/PC setup guide dekhne ke liye neeche click karein:`,
     [
       [
-        { text: '1️⃣ TG Account Selling Bot', callback_data: 'dlpy:0' },
-        { text: '2️⃣ WhatsApp OTP Bot', callback_data: 'dlpy:1' },
+        { text: '1️⃣ TG Account Selling Bot', callback_data: `dlpy:0:${sig}` },
+        { text: '2️⃣ WhatsApp OTP Bot', callback_data: `dlpy:1:${sig}` },
       ],
       [
-        { text: '3️⃣ Voting Contest Bot', callback_data: 'dlpy:2' },
-        { text: '4️⃣ SMM Reseller Bot', callback_data: 'dlpy:3' },
+        { text: '3️⃣ Voting Contest Bot', callback_data: `dlpy:2:${sig}` },
+        { text: '4️⃣ SMM Reseller Bot', callback_data: `dlpy:3:${sig}` },
       ],
       [
-        { text: '5️⃣ VIP Channel Access Bot', callback_data: 'dlpy:4' },
-        { text: '6️⃣ Saved Msg Deliverer', callback_data: 'dlpy:5' },
+        { text: '5️⃣ VIP Channel Access Bot', callback_data: `dlpy:4:${sig}` },
+        { text: '6️⃣ Saved Msg Deliverer', callback_data: `dlpy:5:${sig}` },
       ],
       [
-        { text: '📦 Re-Send All 6 .py Files', callback_data: 'dlpy:all' },
+        { text: '📦 Re-Send All 6 .py Files', callback_data: `dlpy:all:${sig}` },
         { text: '📖 How To Run on Phone/PC', callback_data: 'bot_howto' },
       ],
     ]
@@ -1126,6 +1127,14 @@ function getWebhookCfgSecretKey(): Buffer {
     process.env.ADMIN_PASSWORD ||
     'blackxera-stateless-webhook-v1-2026';
   return crypto.createHash('sha256').update(rawSecret).digest();
+}
+
+function signChatAccess(chatId: string): string {
+  return crypto
+    .createHmac('sha256', getWebhookCfgSecretKey())
+    .update(`bx-chat-access:${chatId.trim()}`)
+    .digest('base64url')
+    .slice(0, 12);
 }
 
 function encryptWebhookCfg(payload: { t: string; u?: string; o?: string }): string {
@@ -1937,8 +1946,18 @@ export function registerGatewayRoutes(app: Express): void {
         return;
       }
 
-      if (isOwnerCaller && !store.settings.ownerChatId) {
+      if (isOwnerCaller) {
         store.settings.ownerChatId = cqChatId;
+        if (decryptedCfg && decryptedCfg.o !== cqChatId) {
+          const h = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+          const p = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+          if (h && !h.includes('localhost') && !h.includes('127.0.0.1')) {
+            await registerTelegramWebhookForToken(token, h, p, {
+              botUsername: store.settings.telegramBotUsername || 'BlackXeraDeliveryBot',
+              ownerChatId: cqChatId,
+            }).catch(() => undefined);
+          }
+        }
       }
 
       // Buyer Menu & Catalog Actions
@@ -2089,9 +2108,13 @@ export function registerGatewayRoutes(app: Express): void {
       }
 
       if (dataStr.startsWith('dlpy:')) {
+        const rest = dataStr.slice('dlpy:'.length);
+        const [which, sig] = rest.split(':');
+        const hasValidSig = Boolean(sig && sig === signChatAccess(cqChatId));
         const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
         const hasVerified =
           isOwnerCaller ||
+          hasValidSig ||
           orders.some((o) => {
             const tg = (o.buyerTelegram || '').trim().toLowerCase().replace(/^@/, '');
             return (
@@ -2104,7 +2127,6 @@ export function registerGatewayRoutes(app: Express): void {
           res.json({ ok: true });
           return;
         }
-        const which = dataStr.slice('dlpy:'.length);
         if (which === 'all') {
           await answerCq('Sending all 6 .py files...');
           await sendTelegramBotScriptFiles(token, cqChatId);
@@ -2340,9 +2362,19 @@ export function registerGatewayRoutes(app: Express): void {
 
     const isOwnerSender = isOwnerTelegramUser(chatId, username);
 
-    // Owner controls & automatic Owner Chat ID capture + direct Bot Vault + Channel Poster
+    // Owner controls & automatic Owner Chat ID capture + permanent webhook cfg sync
     if (isOwnerSender) {
       store.settings.ownerChatId = chatId;
+      if (decryptedCfg && decryptedCfg.o !== chatId) {
+        const h = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+        const p = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+        if (h && !h.includes('localhost') && !h.includes('127.0.0.1')) {
+          await registerTelegramWebhookForToken(token, h, p, {
+            botUsername: store.settings.telegramBotUsername || 'BlackXeraDeliveryBot',
+            ownerChatId: chatId,
+          }).catch(() => undefined);
+        }
+      }
 
       if (lowerText.startsWith('/clearvault')) {
         store.telegramVaultItems = [];
@@ -2533,6 +2565,33 @@ export function registerGatewayRoutes(app: Express): void {
     if (lowerText.startsWith('/panels') || lowerText.startsWith('/menu')) {
       writeStore(store);
       await sendBuyerStoreMenu(token, store, chatId);
+      res.json({ ok: true });
+      return;
+    }
+
+    if (lowerText.startsWith('/howto') || lowerText.startsWith('/help')) {
+      writeStore(store);
+      await sendTelegramMessageWithMarkup(
+        token,
+        chatId,
+        [
+          `📖 HOW TO USE BLACKX ERA BOTS (PHONE / TERMUX YA PC):`,
+          ``,
+          `Step 1: Telegram par @BotFather se naya bot banayein aur BOT_TOKEN copy karein.`,
+          `Step 2: Is bot ko /myid bhejkar apna OWNER_ID copy karein.`,
+          `Step 3: Downloaded .py file me BOT_TOKEN, OWNER_ID aur UPI_ID (ya Panel API key) dalein.`,
+          `Step 4: Phone (Termux) ya PC/VPS par run karein:`,
+          `  pkg install python -y`,
+          `  pip install pyTelegramBotAPI requests telethon`,
+          `  python blackxera_tg_account_selling_bot.py`,
+          ``,
+          `Step 5: Account Panels (Lolzteam / HStock / DarkStore / DragonSIM / AccsMarket) me $1-$5 USDT/LTC test balance add karke pehla account verify karein!`,
+        ].join('\n'),
+        [
+          [{ text: '🛒 Buy All 6 Bots + Panels', callback_data: 'bot_buy' }],
+          [{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }],
+        ]
+      );
       res.json({ ok: true });
       return;
     }
