@@ -45,7 +45,7 @@ export const DEFAULT_STARTUP_OWNER: StartupOwnerConfig = {
   brandName: 'BlackXera Startup',
   ownerHandle: '@DEVELOPERxEra',
   upiId: 'sihagchoudhary1@fam',
-  startupPriceInr: 200,
+  startupPriceInr: 799,
   ownerPassword: 'admin123',
   supportTelegram: 'https://t.me/DEVELOPERxEra',
   channelTelegram: 'https://t.me/DEVELOPERxEra',

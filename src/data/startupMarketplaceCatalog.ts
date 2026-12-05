@@ -130,7 +130,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'Lolzteam (LZT.Market) + Escrow Setup',
     shortTag: 'TG TData & Session · $1-$5 Top-Up · Escrow',
-    defaultPriceInr: 49,
+    defaultPriceInr: 299,
     description:
       'Duniya ka sabse popular P2P account market: cheap aged TG TData/.session, auto spamblock check aur escrow guarantee ke saath.',
     highlights: [
@@ -148,7 +148,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'HStock.org — $1 Low Deposit Panel',
     shortTag: 'Sasta Lolzteam Alternative · $1 Min Deposit',
-    defaultPriceInr: 39,
+    defaultPriceInr: 249,
     description:
       'Lolzteam jaisa hi automated marketplace jahan sirf $1-$2 minimum deposit me saste TG, IG, WA, Discord aur Gmail accounts milte hain.',
     highlights: [
@@ -166,7 +166,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'DarkStore.su — $0.50 Min Deposit Shop',
     shortTag: 'Cheapest Bulk Autoregs · $0.25/Account',
-    defaultPriceInr: 39,
+    defaultPriceInr: 249,
     description:
       'Lolzteam se bhi sasta automated digital store jahan $0.50 minimum deposit par $0.25-$0.60/pc bulk accounts start ho jaate hain.',
     highlights: [
@@ -184,7 +184,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'DragonSIM + 5SIM / SMS-Activate OTP',
     shortTag: 'WhatsApp & TG OTP ₹8-₹35 · Auto-Refund API',
-    defaultPriceInr: 49,
+    defaultPriceInr: 279,
     description:
       'WhatsApp, Telegram, Instagram aur Gmail OTP numbers sell karne ke liye real wholesale SIM/OTP panels + Python API integration.',
     highlights: [
@@ -202,7 +202,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'AccsMarket + Multi-App Reseller Kit',
     shortTag: 'Aged YT / IG / FB / X / Gmail Wholesale',
-    defaultPriceInr: 49,
+    defaultPriceInr: 249,
     description:
       'All-in-one aged social & Gmail supplier directory jahan se saste rate me aged accounts kharidkar India me 2x-3x margin par sell karein.',
     highlights: [
@@ -220,7 +220,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'Wholesale SMM Panels (JAP + Peakerr)',
     shortTag: 'Members/Followers ₹15-₹45/1K · Drip-Feed API',
-    defaultPriceInr: 39,
+    defaultPriceInr: 219,
     description:
       'Original mother SMM panels jahan ₹50-₹100 minimum top-up par 30D/60D Non-Drop Telegram members, IG followers & YT views milte hain.',
     highlights: [
@@ -241,10 +241,10 @@ export const WEBSITE_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'website',
     title: 'BlackXera Startup Storefront Website',
     shortTag: 'Full React + Express + 24/7 Bot Webhook Site',
-    defaultPriceInr: 149,
+    defaultPriceInr: 599,
     deliverableFilename: 'blackxera_storefront_deploy_guide.txt',
     description:
-      'Complete production digital selling website (dark UI, Telegram Bot Hub, UPI QR + UTR auto-verify, Gmail Auth, Admin Price/Channel/Order Panel).',
+      'Complete production digital selling website (dark UI, Telegram Bot Hub, UPI QR + UTR auto-verify, Wallet Recharge, Admin Price/Channel/Order Panel).',
     highlights: [
       'Live Telegram Bot UI + Full Admin Panel built-in',
       'Vercel 1-click serverless deployment',
@@ -258,7 +258,7 @@ export const WEBSITE_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'website',
     title: 'BlackXera SMM & Followers Order Website',
     shortTag: 'Single-File HTML Store + UPI QR + Bot Connect',
-    defaultPriceInr: 99,
+    defaultPriceInr: 399,
     deliverableFilename: 'blackxera_smm_order_website.html',
     description:
       'Ready-to-upload single `.html` SMM order website — kisi bhi free hosting (Vercel/Netlify/GitHub Pages) par daalein aur clients ko seedha Telegram Bot me bhejein.',
@@ -276,7 +276,7 @@ export const WEBSITE_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'website',
     title: 'BlackXera TG Account & Session Shop Web',
     shortTag: 'TData / WA OTP / Bundle Landing Page HTML',
-    defaultPriceInr: 99,
+    defaultPriceInr: 399,
     deliverableFilename: 'blackxera_account_shop_website.html',
     description:
       'Premium responsive product grid website jo aapke Telegram Accounts, WhatsApp OTP aur Bot Kits ko alag-alag price par showcase & sell karti hai.',
@@ -292,12 +292,12 @@ export const WEBSITE_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
 ];
 
 const DEFAULT_BOT_PRICES: Record<string, number> = {
-  'blackxera-tg-account-seller': 79,
-  'blackxera-whatsapp-otp-seller': 69,
-  'blackxera-voting-contest': 49,
-  'blackxera-smm-reseller': 59,
-  'blackxera-vip-access': 49,
-  'blackxera-saved-msg': 69,
+  'blackxera-tg-account-seller': 349,
+  'blackxera-whatsapp-otp-seller': 299,
+  'blackxera-voting-contest': 229,
+  'blackxera-smm-reseller': 279,
+  'blackxera-vip-access': 219,
+  'blackxera-saved-msg': 299,
 };
 
 export const BOT_CATALOG_ITEMS: MarketplaceCatalogItem[] =
@@ -307,7 +307,7 @@ export const BOT_CATALOG_ITEMS: MarketplaceCatalogItem[] =
     title: b.title,
     shortTag: b.shortTag,
     description: b.description,
-    defaultPriceInr: DEFAULT_BOT_PRICES[b.id] ?? 59,
+    defaultPriceInr: DEFAULT_BOT_PRICES[b.id] ?? 249,
     deliverableFilename: b.filename,
     highlights: b.highlights,
     unlockedDetails: `Install: ${b.requirements}\nFile: ${b.filename}\nRun: python ${b.filename}`,
@@ -319,7 +319,7 @@ export const BUNDLE_CATALOG_ITEM: MarketplaceCatalogItem = {
   category: 'bundle',
   title: 'BlackXera Complete Startup Bundle (All-In-One)',
   shortTag: 'All 6 Bots + All 6 Panels + All 3 Websites + Support',
-  defaultPriceInr: 200,
+  defaultPriceInr: 799,
   description:
     'Ek baar pay karein aur sab kuch unlock karein: sabhi 6 BlackX Era .py bot codes, sabhi Lolzteam/HStock/DarkStore/SMM/OTP panels, aur sabhi 3 ready websites!',
   highlights: [
@@ -343,14 +343,14 @@ export function resolveItemPrice(
   priceOverrides?: Record<string, number>,
   bundlePriceOverride?: number
 ): number {
-  if (item.id === 'bundle:all-in-one' && bundlePriceOverride && bundlePriceOverride > 0) {
+  if (item.id === 'bundle:all-in-one' && bundlePriceOverride && bundlePriceOverride >= 200) {
     return Math.round(bundlePriceOverride);
   }
   const custom = priceOverrides?.[item.id];
-  if (typeof custom === 'number' && custom > 0) {
+  if (typeof custom === 'number' && custom >= 200) {
     return Math.round(custom);
   }
-  return item.defaultPriceInr;
+  return Math.max(200, item.defaultPriceInr);
 }
 
 export function isItemUnlockedForOrders(

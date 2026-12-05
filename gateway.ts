@@ -49,9 +49,26 @@ export interface StartupAccountRecord {
   gmail: string;
   telegramId: string;
   passwordHash: string;
+  walletBalanceInr?: number;
   joinedAt: string;
   lastLoginAt: string;
   createdTimestamp: number;
+}
+
+export interface WalletRechargeRecord {
+  rechargeId: string;
+  buyerName: string;
+  buyerGmail?: string;
+  buyerTelegram: string;
+  buyerChatId?: string;
+  amountInr: number;
+  utr: string;
+  status: 'verified' | 'pending' | 'revoked';
+  verifiedBy?: 'imap' | 'webhook' | 'admin' | 'none';
+  verificationNote?: string;
+  note?: string;
+  createdAt: string;
+  timestamp: number;
 }
 
 export interface PaymentAlertRecord {
@@ -88,7 +105,7 @@ export interface KnownChannelRecord {
 export interface StartupPurchaseRecord {
   orderId: string;
   buyerName: string;
-  buyerGmail: string;
+  buyerGmail?: string;
   buyerTelegram: string;
   buyerChatId?: string;
   itemId?: string;
@@ -114,8 +131,11 @@ export interface HubStore {
   knownChannels?: KnownChannelRecord[];
   startupUsers?: StartupAccountRecord[];
   startupOrders?: StartupPurchaseRecord[];
+  walletRecharges?: WalletRechargeRecord[];
+  botWallets?: Record<string, number>;
   paymentAlerts?: PaymentAlertRecord[];
   pendingBotSelections?: Record<string, { itemId: string; title: string; amountInr: number }>;
+  pendingBotRecharges?: Record<string, { amountInr: number; createdAt: number }>;
   settings: {
     brandName: string;
     ownerHandle: string;
@@ -149,8 +169,11 @@ const DEFAULT_STORE: HubStore = {
   knownChannels: [],
   startupUsers: [],
   startupOrders: [],
+  walletRecharges: [],
+  botWallets: {},
   paymentAlerts: [],
   pendingBotSelections: {},
+  pendingBotRecharges: {},
   settings: {
     brandName: 'BlackXera Startup',
     ownerHandle: '@DEVELOPERxEra',
@@ -170,7 +193,7 @@ const DEFAULT_STORE: HubStore = {
     broadcastChannels: process.env.TELEGRAM_BROADCAST_CHANNELS || '',
     customDeliveryPayload: '',
     upiId: process.env.OWNER_UPI_ID || 'sihagchoudhary1@fam',
-    startupPriceInr: Number(process.env.STARTUP_PRICE_INR || 200),
+    startupPriceInr: Number(process.env.STARTUP_PRICE_INR || 799),
     itemPrices: {},
   },
 };
@@ -188,6 +211,8 @@ function readStore(): HubStore {
           ...(parsed.settings || {}),
         },
         knownChannels: Array.isArray(parsed.knownChannels) ? parsed.knownChannels : [],
+        walletRecharges: Array.isArray(parsed.walletRecharges) ? parsed.walletRecharges : [],
+        botWallets: parsed.botWallets && typeof parsed.botWallets === 'object' ? parsed.botWallets : {},
       };
     }
   } catch {
@@ -936,14 +961,14 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'bundle',
     title: 'BlackXera Complete Startup Bundle (All-In-One)',
     shortLabel: 'Full Bundle (All Bots + Panels + Websites)',
-    defaultPriceInr: 200,
+    defaultPriceInr: 799,
   },
   {
     id: 'bot:blackxera-tg-account-seller',
     category: 'bot',
     title: 'BlackX Era — TG Account Selling Bot',
     shortLabel: 'TG Account Selling Bot',
-    defaultPriceInr: 79,
+    defaultPriceInr: 349,
     botIndex: 0,
   },
   {
@@ -951,7 +976,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'bot',
     title: 'BlackX Era — WhatsApp OTP Selling Bot',
     shortLabel: 'WhatsApp OTP Selling Bot',
-    defaultPriceInr: 69,
+    defaultPriceInr: 299,
     botIndex: 1,
   },
   {
@@ -959,7 +984,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'bot',
     title: 'BlackX Era — Voting & Contest Bot',
     shortLabel: 'Voting Contest Bot',
-    defaultPriceInr: 49,
+    defaultPriceInr: 229,
     botIndex: 2,
   },
   {
@@ -967,7 +992,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'bot',
     title: 'BlackX Era — SMM Auto-Reseller Bot',
     shortLabel: 'SMM Auto-Reseller Bot',
-    defaultPriceInr: 59,
+    defaultPriceInr: 279,
     botIndex: 3,
   },
   {
@@ -975,7 +1000,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'bot',
     title: 'BlackX Era — VIP Channel Access Bot',
     shortLabel: 'VIP Channel Access Bot',
-    defaultPriceInr: 49,
+    defaultPriceInr: 219,
     botIndex: 4,
   },
   {
@@ -983,7 +1008,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'bot',
     title: 'BlackX Era — Saved Messages Deliverer',
     shortLabel: 'Saved Messages Deliverer',
-    defaultPriceInr: 69,
+    defaultPriceInr: 299,
     botIndex: 5,
   },
   {
@@ -991,7 +1016,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'panel',
     title: 'Lolzteam (LZT.Market) + Escrow Setup',
     shortLabel: 'Lolzteam / LZT.Market',
-    defaultPriceInr: 49,
+    defaultPriceInr: 299,
     panelDetails:
       'DIRECT LINK: https://lzt.market/telegram/\nHOW TO USE: Filter me "No Spamblock + 2FA Off/Included" select karein -> $1-$5 USDT/LTC deposit karke 1st account test karein -> Login karte hi Settings > Devices clean karke 2FA lagayein.',
   },
@@ -1000,7 +1025,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'panel',
     title: 'HStock.org — $1 Low Deposit Panel',
     shortLabel: 'HStock ($1 Min)',
-    defaultPriceInr: 39,
+    defaultPriceInr: 249,
     panelDetails:
       'DIRECT LINK: https://hstock.org\nHOW TO USE: Sasta Lolzteam alternative (~$1-$2 crypto top-up). Telegram TData/Session select karke instant ZIP download karein aur @SpamBot par check karein.',
   },
@@ -1009,7 +1034,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'panel',
     title: 'DarkStore.su — $0.50 Min Deposit Shop',
     shortLabel: 'DarkStore ($0.50 Min)',
-    defaultPriceInr: 39,
+    defaultPriceInr: 249,
     panelDetails:
       'DIRECT LINK: https://darkstore.store\nHOW TO USE: Cheapest $0.50 min deposit store ($0.25-$0.60 fresh TG/IG/WA accounts). Instant TXT/ZIP stock checkout.',
   },
@@ -1018,7 +1043,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'panel',
     title: 'DragonSIM + 5SIM / SMS-Activate OTP',
     shortLabel: 'DragonSIM & 5SIM OTP',
-    defaultPriceInr: 49,
+    defaultPriceInr: 279,
     panelDetails:
       'DIRECT LINKS: https://dragonsim.net | https://5sim.net | https://sms-activate.io\nHOW TO USE: Profile se API Key copy karke WhatsApp OTP Selling Bot me dalein. OTP na aane par 0rs charge / auto-refund milta hai.',
   },
@@ -1027,7 +1052,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'panel',
     title: 'AccsMarket + Multi-App Reseller Kit',
     shortLabel: 'AccsMarket Aged IDs',
-    defaultPriceInr: 49,
+    defaultPriceInr: 249,
     panelDetails:
       'DIRECT LINK: https://accsmarket.com\nHOW TO USE: Country/Age filter lagakar Gmail/IG/FB aged accounts $3-$5 test balance se buy karein aur 24-48h warm up karein.',
   },
@@ -1036,7 +1061,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'panel',
     title: 'Wholesale SMM Panels (JAP + Peakerr)',
     shortLabel: 'SMM JAP & Peakerr',
-    defaultPriceInr: 39,
+    defaultPriceInr: 219,
     panelDetails:
       'DIRECT LINKS: https://justanotherpanel.com | https://peakerr.com\nHOW TO USE: ₹50-₹100 add karke "30D/60D Non-Drop Refill" Service ID pick karein aur Drip-Feed ON rakhkar API Key se automate karein.',
   },
@@ -1045,11 +1070,11 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'website',
     title: 'BlackXera Startup Storefront Website',
     shortLabel: 'BlackXera Full Web Store',
-    defaultPriceInr: 149,
+    defaultPriceInr: 599,
     websiteFilename: 'blackxera_storefront_deploy_guide.txt',
     websiteContent: [
       'BLACKX ERA FULL STOREFRONT WEBSITE PACK (React + Express + Vercel Serverless)',
-      '1) Built-in Telegram Bot UI + Storefront + Admin Panel (Price/Channel/Order Controls)',
+      '1) Built-in Telegram Bot UI + Storefront + Wallet Recharge + Admin Panel (Price/Channel/Order Controls)',
       '2) Quick Deploy: Import project on Vercel -> Set ADMIN_PASSWORD, TELEGRAM_BOT_TOKEN, OWNER_UPI_ID -> Live 24/7.',
       '3) Support: @DEVELOPERxEra',
     ].join('\n'),
@@ -1059,7 +1084,7 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'website',
     title: 'BlackXera SMM & Followers Order Website',
     shortLabel: 'SMM Order HTML Website',
-    defaultPriceInr: 99,
+    defaultPriceInr: 399,
     websiteFilename: 'blackxera_smm_order_website.html',
     websiteContent:
       '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlackX Era SMM Store</title><style>body{background:#090b10;color:#fff;font-family:sans-serif;padding:24px}.box{max-width:560px;margin:auto;background:#111622;padding:22px;border-radius:14px}input,select,button{width:100%;padding:10px;margin:8px 0;border-radius:8px;border:1px solid #2d3748;background:#090b10;color:#fff}button{background:#10b981;color:#04120c;font-weight:700;border:0;cursor:pointer}</style></head><body><div class="box"><h2>BlackX Era — SMM Order Store</h2><select id="s"><option value="85">TG Members ₹85/1K</option><option value="65">IG Followers ₹65/1K</option></select><input id="l" placeholder="Channel/Profile URL"><input id="u" placeholder="12-Digit UPI UTR"><button onclick="location.href=\'https://t.me/BlackXeraDeliveryBot?start=\'+document.getElementById(\'u\').value">Confirm in Bot</button></div></body></html>',
@@ -1069,10 +1094,10 @@ const BACKEND_STORE_CATALOG: BackendCatalogItem[] = [
     category: 'website',
     title: 'BlackXera TG Account & Session Shop Web',
     shortLabel: 'TG Shop HTML Website',
-    defaultPriceInr: 99,
+    defaultPriceInr: 399,
     websiteFilename: 'blackxera_account_shop_website.html',
     websiteContent:
-      '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlackX Era Account Shop</title><style>body{background:#080a0f;color:#fff;font-family:sans-serif;padding:24px}.card{max-width:480px;margin:14px auto;background:#11151d;padding:18px;border-radius:12px;border:1px solid #262d3d}a{display:inline-block;margin-top:10px;padding:10px 14px;background:#10b981;color:#04120c;text-decoration:none;border-radius:8px;font-weight:700}</style></head><body><div class="card"><h3>Aged TG Account (TData + 2FA) — ₹120</h3><a href="https://t.me/BlackXeraDeliveryBot?start=buy_tg">Buy via Bot</a></div><div class="card"><h3>WhatsApp OTP (+91/+62) — ₹45</h3><a href="https://t.me/BlackXeraDeliveryBot?start=buy_wa">Buy via Bot</a></div></body></html>',
+      '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlackX Era Account Shop</title><style>body{background:#080a0f;color:#fff;font-family:sans-serif;padding:24px}.card{max-width:480px;margin:14px auto;background:#11151d;padding:18px;border-radius:12px;border:1px solid #262d3d}a{display:inline-block;margin-top:10px;padding:10px 14px;background:#10b981;color:#04120c;text-decoration:none;border-radius:8px;font-weight:700}</style></head><body><div class="card"><h3>Aged TG Account (TData + 2FA) — ₹249</h3><a href="https://t.me/BlackXeraDeliveryBot?start=buy_tg">Buy via Bot</a></div><div class="card"><h3>WhatsApp OTP (+91/+62) — ₹219</h3><a href="https://t.me/BlackXeraDeliveryBot?start=buy_wa">Buy via Bot</a></div></body></html>',
   },
 ];
 
@@ -1087,15 +1112,109 @@ function getBackendCatalogItem(itemId?: string): BackendCatalogItem {
 function getLiveCatalogItemPrice(store: HubStore, itemId?: string): number {
   const item = getBackendCatalogItem(itemId);
   if (item.id === 'bundle:all-in-one') {
-    return store.settings.startupPriceInr && store.settings.startupPriceInr > 0
-      ? Math.round(store.settings.startupPriceInr)
-      : item.defaultPriceInr;
+    const base =
+      store.settings.startupPriceInr && store.settings.startupPriceInr >= 200
+        ? Math.round(store.settings.startupPriceInr)
+        : item.defaultPriceInr;
+    return Math.max(200, base);
   }
   const custom = store.settings.itemPrices?.[item.id];
-  if (typeof custom === 'number' && custom > 0) {
+  if (typeof custom === 'number' && custom >= 200) {
     return Math.round(custom);
   }
-  return item.defaultPriceInr;
+  return Math.max(200, item.defaultPriceInr);
+}
+
+function findWalletUserAccount(
+  store: HubStore,
+  opts: { gmail?: string; chatId?: string; telegram?: string }
+): StartupAccountRecord | undefined {
+  const users = Array.isArray(store.startupUsers) ? store.startupUsers : [];
+  const cleanGmail = (opts.gmail || '').trim().toLowerCase();
+  if (cleanGmail) {
+    const byGmail = users.find((u) => u.gmail.toLowerCase() === cleanGmail);
+    if (byGmail) return byGmail;
+  }
+  const cleanChatId = (opts.chatId || '').trim();
+  const cleanTg = (opts.telegram || '').replace(/^@/, '').trim().toLowerCase();
+  if (cleanChatId || cleanTg) {
+    const subs = Array.isArray(store.telegramSubscribers) ? store.telegramSubscribers : [];
+    const subMatch = cleanChatId ? subs.find((s) => s.chatId === cleanChatId) : undefined;
+    const subUser = (subMatch?.username || '').replace(/^@/, '').trim().toLowerCase();
+    return users.find((u) => {
+      const utg = (u.telegramId || '').replace(/^@/, '').trim().toLowerCase();
+      if (!utg) return false;
+      if (cleanChatId && utg === cleanChatId) return true;
+      if (cleanTg && utg === cleanTg) return true;
+      if (subUser && utg === subUser) return true;
+      return false;
+    });
+  }
+  return undefined;
+}
+
+function resolveWalletStorageKey(
+  store: HubStore,
+  opts: { gmail?: string; chatId?: string; telegram?: string }
+): string {
+  const cleanChatId = (opts.chatId || '').trim();
+  if (cleanChatId) return `chat:${cleanChatId}`;
+  const cleanTg = (opts.telegram || '').replace(/^@/, '').trim().toLowerCase();
+  if (cleanTg) {
+    if (/^-?\d+$/.test(cleanTg)) return `chat:${cleanTg}`;
+    const subs = Array.isArray(store.telegramSubscribers) ? store.telegramSubscribers : [];
+    const sub = subs.find((s) => s.username && s.username.toLowerCase() === cleanTg);
+    if (sub) return `chat:${sub.chatId}`;
+    return `tg:${cleanTg}`;
+  }
+  const cleanGmail = (opts.gmail || '').trim().toLowerCase();
+  return cleanGmail ? `gmail:${cleanGmail}` : '';
+}
+
+function getUserWalletBalance(
+  store: HubStore,
+  opts: { gmail?: string; chatId?: string; telegram?: string }
+): number {
+  const bw = store.botWallets || {};
+  const userAcc = findWalletUserAccount(store, opts);
+  const botKey = resolveWalletStorageKey(store, opts);
+  let total = Math.max(0, Math.round(userAcc?.walletBalanceInr || 0));
+
+  if (userAcc) {
+    // Merge any bot wallet credits linked to user's Telegram into their primary account
+    const uKeyByChat = resolveWalletStorageKey(store, { telegram: userAcc.telegramId, chatId: opts.chatId });
+    const keysToMerge = Array.from(new Set([botKey, uKeyByChat].filter(Boolean)));
+    for (const k of keysToMerge) {
+      if (typeof bw[k] === 'number' && bw[k] > 0) {
+        total += Math.round(bw[k]);
+        delete bw[k];
+      }
+    }
+    userAcc.walletBalanceInr = total;
+  } else if (botKey && typeof bw[botKey] === 'number' && bw[botKey] > 0) {
+    total += Math.round(bw[botKey]);
+  }
+  return total;
+}
+
+function adjustUserWalletBalance(
+  store: HubStore,
+  opts: { gmail?: string; chatId?: string; telegram?: string },
+  deltaInr: number
+): number {
+  const cur = getUserWalletBalance(store, opts);
+  const next = Math.max(0, Math.round(cur + deltaInr));
+  const userAcc = findWalletUserAccount(store, opts);
+  if (userAcc) {
+    userAcc.walletBalanceInr = next;
+    return next;
+  }
+  if (!store.botWallets) store.botWallets = {};
+  const botKey = resolveWalletStorageKey(store, opts);
+  if (botKey) {
+    store.botWallets[botKey] = next;
+  }
+  return next;
 }
 
 function buildDeliveredTextForOrder(store: HubStore, order: StartupPurchaseRecord): string {
@@ -1214,30 +1333,90 @@ async function sendTelegramMessageWithMarkup(
   }
 }
 
+function buildBotUserSnapshot(
+  store: HubStore,
+  chatId: string,
+  meta?: { firstName?: string; username?: string; userAcc?: StartupAccountRecord; isOwner?: boolean }
+) {
+  const subs = Array.isArray(store.telegramSubscribers) ? store.telegramSubscribers : [];
+  const sub = subs.find((s) => s.chatId === chatId);
+  const uname = (meta?.username || sub?.username || '').replace(/^@/, '').trim();
+  const userAcc =
+    meta?.userAcc ||
+    findWalletUserAccount(store, { chatId, telegram: uname });
+  const displayName =
+    meta?.firstName ||
+    userAcc?.name ||
+    sub?.firstName ||
+    (uname ? `@${uname}` : `User ${chatId.slice(-4)}`);
+  const balanceInr = getUserWalletBalance(store, {
+    gmail: userAcc?.gmail,
+    chatId,
+    telegram: uname,
+  });
+  const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+  const cleanUserLower = uname.toLowerCase();
+  const unlockedCount = orders.filter((o) => {
+    if (o.status !== 'verified') return false;
+    const tg = (o.buyerTelegram || '').trim().toLowerCase().replace(/^@/, '');
+    return (
+      o.buyerChatId === chatId ||
+      tg === chatId ||
+      (cleanUserLower && tg === cleanUserLower) ||
+      (userAcc && o.buyerGmail && o.buyerGmail.toLowerCase() === userAcc.gmail.toLowerCase())
+    );
+  }).length;
+  return {
+    displayName,
+    username: uname,
+    userAcc,
+    balanceInr,
+    unlockedCount,
+  };
+}
+
 async function sendBuyerStoreMenu(
   token: string,
   store: HubStore,
   chatId: string,
-  customHeading?: string
+  customHeading?: string,
+  opts?: { isOwner?: boolean; firstName?: string; username?: string; userAcc?: StartupAccountRecord }
 ): Promise<void> {
   const bundlePrice = getLiveCatalogItemPrice(store, 'bundle:all-in-one');
-  const brand = store.settings.brandName || 'BlackXera Startup';
+  const brand = store.settings.brandName || 'BlackXera Delivery Hub';
   const ownerHandle = store.settings.ownerHandle || '@DEVELOPERxEra';
-  const intro = customHeading
-    ? customHeading
-    : [
-        `🚀 ${brand} — Official Store & Bot Hub`,
-        ``,
-        `Ab aap har Bot Code, Cheap Panel aur Website ko ALAG-ALAG bhi buy kar sakte hain ya ek saath Full Pack (₹${bundlePrice}) le sakte hain:`,
-        ``,
-        `• 🤖 6 BlackX Era .py Bot Codes`,
-        `• 🔥 6 Real Cheap Panels (Lolzteam/LZT, HStock, DarkStore, SMM, OTP)`,
-        `• 🌐 3 Deployable Websites (HTML & Full Store)`,
-        `• 👑 Owner Support (${ownerHandle})`,
-      ].join('\n');
+  const snap = buildBotUserSnapshot(store, chatId, opts);
+  const isOwnerFlag = Boolean(opts?.isOwner);
 
-  await sendTelegramMessageWithMarkup(token, chatId, intro, [
-    [{ text: `💎 Buy Full All-In-One Pack (₹${bundlePrice})`, callback_data: 'buyitem:bundle:all-in-one' }],
+  const profileCard = [
+    `⚡ ${brand} — Official Store`,
+    ``,
+    `👤 Name: ${snap.displayName}`,
+    `🆔 Account ID: ${chatId}`,
+    `💰 Wallet Balance: ₹${snap.balanceInr}`,
+    `🔓 Unlocked Items: ${snap.unlockedCount}`,
+    ``,
+    `Neeche se Wallet Recharge karein ya Bot Codes / Panels / Websites alag-alag ya Full Pack (₹${bundlePrice}) me unlock karein:`,
+    `• 🤖 6 BlackX Era .py Bot Codes`,
+    `• 🔥 6 Verified Cheap Panels (Lolzteam / HStock / DarkStore / SMM / OTP)`,
+    `• 🌐 3 Deployable Websites · Support: ${ownerHandle}`,
+  ].join('\n');
+
+  const textBody = customHeading ? `${customHeading}\n\n${profileCard}` : profileCard;
+
+  const keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [
+    [
+      {
+        text: `💳 Recharge Wallet (Bal: ₹${snap.balanceInr} · Min ₹200)`,
+        callback_data: 'bot_recharge',
+      },
+    ],
+    [
+      {
+        text: `💎 Buy Full All-In-One Pack (₹${bundlePrice})`,
+        callback_data: 'buyitem:bundle:all-in-one',
+      },
+    ],
     [
       { text: '🤖 Buy Bot Codes', callback_data: 'cat:bot' },
       { text: '🔥 Buy Panels', callback_data: 'cat:panel' },
@@ -1246,8 +1425,17 @@ async function sendBuyerStoreMenu(
       { text: '🌐 Buy Websites', callback_data: 'cat:website' },
       { text: '📦 My Orders & Files', callback_data: 'bot_myorders' },
     ],
-    [{ text: '📖 How To Use / Termux Guide', callback_data: 'bot_howto' }],
-  ]);
+    [
+      { text: '👤 Wallet & Profile', callback_data: 'bot_profile' },
+      { text: '📖 Guide / Rules', callback_data: 'bot_howto' },
+    ],
+  ];
+
+  if (isOwnerFlag) {
+    keyboard.push([{ text: '🔐 Owner Admin Panel (Owner Only)', callback_data: 'adm:menu' }]);
+  }
+
+  await sendTelegramMessageWithMarkup(token, chatId, textBody, keyboard);
 }
 
 async function sendOwnerCommandMenu(
@@ -1257,32 +1445,42 @@ async function sendOwnerCommandMenu(
 ): Promise<void> {
   const items = Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems : [];
   const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+  const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
   const knownChCount = Array.isArray(store.knownChannels) ? store.knownChannels.length : 0;
   const savedChCount = parseChannelsList(store.settings.broadcastChannels || '').length;
   const verifiedCount = orders.filter((o) => o.status === 'verified').length;
-  const pendingCount = orders.filter((o) => o.status === 'pending').length;
+  const pendingOrdersCount = orders.filter((o) => o.status === 'pending').length;
+  const pendingRechargesCount = recharges.filter((r) => r.status === 'pending').length;
+  const bundlePrice = getLiveCatalogItemPrice(store, 'bundle:all-in-one');
 
   await sendTelegramMessageWithMarkup(
     token,
     chatId,
     [
-      `👑 Owner Bot Connected (Chat ID: ${chatId})!`,
-      `- 6 BlackX Era .py Bots: Loaded Ready`,
-      `- Vault Files Saved: ${items.length}`,
-      `- Connected Channels: ${knownChCount + savedChCount}`,
-      `- Pending Approvals: ${pendingCount}`,
-      `- Verified Buyers: ${verifiedCount}`,
+      `🔐 OWNER ADMIN PANEL (Restricted)`,
+      `Owner Chat ID: ${chatId} · Bundle Price: ₹${bundlePrice}`,
+      `• ⏳ Pending Orders: ${pendingOrdersCount}`,
+      `• 💳 Pending Recharges: ${pendingRechargesCount}`,
+      `• ✅ Verified Orders: ${verifiedCount}`,
+      `• 📢 Connected Channels: ${knownChCount + savedChCount}`,
+      `• 📁 Vault Files: ${items.length}`,
       ``,
-      `Commands: /pending | /addchannel @ch1 | /postchannels | /vault | /clearvault`,
-      `Koi bhi extra PDF/ZIP forward karenge to verified buyers ko auto-send hoga.`,
+      `Owner Commands:`,
+      `/setprice <itemId> <₹200+> | /addbal <@user|chatId> <₹amt>`,
+      `/addorder <@user|gmail> [itemId] [₹] | /pending | /recharges`,
+      `/addchannel @ch1 | /postchannels | /vault | /clearvault`,
     ].join('\n'),
     [
-      [{ text: '📦 Send Me All 6 BlackX Era .py Files', callback_data: 'owner_send_codes' }],
       [
-        { text: `⏳ Pending Approvals (${pendingCount})`, callback_data: 'owner_pending' },
-        { text: '📢 Post Website to Channels', callback_data: 'owner_post_channels' },
+        { text: `⏳ Pending Orders (${pendingOrdersCount})`, callback_data: 'adm:pending' },
+        { text: `💳 Pending Recharges (${pendingRechargesCount})`, callback_data: 'adm:recharges' },
       ],
-      [{ text: '👀 Preview Buyer Storefront Menu', callback_data: 'buyer_menu' }],
+      [
+        { text: '💰 Live Prices & IDs (Min ₹200)', callback_data: 'adm:prices' },
+        { text: '📢 Post Website to Channels', callback_data: 'adm:channels' },
+      ],
+      [{ text: '📦 Send Me All 6 BlackX Era .py Files', callback_data: 'adm:sendcodes' }],
+      [{ text: '👀 Storefront & Recharge Menu', callback_data: 'buyer_menu' }],
     ]
   );
 }
@@ -1325,6 +1523,7 @@ async function sendUpiQrCheckoutInBot(
   const upiId = (store.settings.upiId || process.env.OWNER_UPI_ID || 'sihagchoudhary1@fam').trim();
   const brand = store.settings.brandName || 'BlackXera Startup';
   const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(brand)}&am=${price}&cu=INR`;
+  const snap = buildBotUserSnapshot(store, chatId);
 
   if (!store.pendingBotSelections) store.pendingBotSelections = {};
   store.pendingBotSelections[chatId] = {
@@ -1335,14 +1534,35 @@ async function sendUpiQrCheckoutInBot(
 
   const caption = [
     `💳 PAY ₹${price} — ${targetItem.title.toUpperCase()}`,
+    `Your Wallet Balance: ₹${snap.balanceInr}`,
     ``,
     `UPI ID: ${upiId}`,
     `Exact Amount: ₹${price} Only`,
     ``,
-    `Pay karne ke baad apna exact 12-digit UTR number seedha is chat me reply bhejein (Example: 432198765432).`,
+    snap.balanceInr >= price
+      ? `✅ Aapke Wallet me ₹${snap.balanceInr} hai — neeche "Pay Using Wallet" dabakar 1 second me unlock karein, YA UPI QR scan karke 12-digit UTR bhejein.`
+      : `Pay karne ke baad apna exact 12-digit UTR number seedha is chat me reply bhejein (Example: 432198765432).`,
     ``,
     `Owner approve karte hi Bot turant aapke "${targetItem.shortLabel}" files/links yahin bhej dega!`,
   ].join('\n');
+
+  const inlineRows: Array<Array<{ text: string; callback_data?: string }>> = [];
+  if (snap.balanceInr >= price) {
+    inlineRows.push([
+      {
+        text: `💰 Pay ₹${price} Using Wallet (Bal: ₹${snap.balanceInr})`,
+        callback_data: `walletbuy:${targetItem.id}`,
+      },
+    ]);
+  } else {
+    inlineRows.push([
+      {
+        text: `💳 Recharge Wallet First (Need ₹${price - snap.balanceInr} more)`,
+        callback_data: 'bot_recharge',
+      },
+    ]);
+  }
+  inlineRows.push([{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }]);
 
   try {
     const pngBuffer = await QRCode.toBuffer(upiUri, {
@@ -1354,6 +1574,60 @@ async function sendUpiQrCheckoutInBot(
     form.set('chat_id', chatId);
     form.set('caption', caption);
     form.set('photo', new Blob([new Uint8Array(pngBuffer)], { type: 'image/png' }), 'blackxera_upi_qr.png');
+    form.set('reply_markup', JSON.stringify({ inline_keyboard: inlineRows }));
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+    });
+    const d = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    if (d.ok) return;
+  } catch {
+    // fallback to text message
+  }
+
+  await sendTelegramMessageWithMarkup(token, chatId, caption, inlineRows);
+}
+
+async function sendUpiQrRechargeInBot(
+  token: string,
+  store: HubStore,
+  chatId: string,
+  amountRaw: number,
+  meta?: { firstName?: string; username?: string }
+): Promise<void> {
+  const amountInr = Math.max(200, Math.round(amountRaw || 200));
+  const upiId = (store.settings.upiId || process.env.OWNER_UPI_ID || 'sihagchoudhary1@fam').trim();
+  const brand = store.settings.brandName || 'BlackXera Delivery Hub';
+  const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(brand)}&am=${amountInr}&cu=INR`;
+  const snap = buildBotUserSnapshot(store, chatId, meta);
+
+  if (!store.pendingBotRecharges) store.pendingBotRecharges = {};
+  store.pendingBotRecharges[chatId] = {
+    amountInr,
+    createdAt: Date.now(),
+  };
+
+  const caption = [
+    `💳 WALLET RECHARGE — ₹${amountInr} (Min ₹200)`,
+    ``,
+    `UPI ID: ${upiId}`,
+    `Exact Amount: ₹${amountInr} Only`,
+    `Current Balance: ₹${snap.balanceInr}`,
+    ``,
+    `Pay karne ke baad apna 12-digit UTR number seedha is chat me reply bhejein.`,
+    `Owner approve karte hi ₹${amountInr} aapke BlackXera Wallet me add ho jayega!`,
+  ].join('\n');
+
+  try {
+    const pngBuffer = await QRCode.toBuffer(upiUri, {
+      width: 340,
+      margin: 2,
+      color: { dark: '#000000', light: '#FFFFFF' },
+    });
+    const form = new FormData();
+    form.set('chat_id', chatId);
+    form.set('caption', caption);
+    form.set('photo', new Blob([new Uint8Array(pngBuffer)], { type: 'image/png' }), 'blackxera_recharge_qr.png');
     form.set(
       'reply_markup',
       JSON.stringify({
@@ -1367,12 +1641,168 @@ async function sendUpiQrCheckoutInBot(
     const d = (await res.json().catch(() => ({}))) as { ok?: boolean };
     if (d.ok) return;
   } catch {
-    // fallback to text message
+    // fallback
   }
 
   await sendTelegramMessageWithMarkup(token, chatId, caption, [
     [{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }],
   ]);
+}
+
+async function notifyOwnerPendingRechargeInTelegram(
+  store: HubStore,
+  recharge: WalletRechargeRecord
+): Promise<{ sent: boolean; error?: string }> {
+  const token = (
+    store.settings.telegramBotToken ||
+    process.env.TELEGRAM_BOT_TOKEN ||
+    ''
+  ).trim();
+  const ownerChatId = resolveOwnerTelegramChatId(store);
+  if (!token || !token.includes(':') || !ownerChatId) {
+    return {
+      sent: false,
+      error: !ownerChatId ? 'Owner Chat ID not linked yet' : 'Bot token missing',
+    };
+  }
+
+  const buyerChat =
+    recharge.buyerChatId ||
+    resolveBuyerTelegramChatId(store, {
+      orderId: recharge.rechargeId,
+      buyerName: recharge.buyerName,
+      buyerGmail: recharge.buyerGmail,
+      buyerTelegram: recharge.buyerTelegram,
+      buyerChatId: recharge.buyerChatId,
+      appFocus: 'Wallet Recharge',
+      utr: recharge.utr,
+      amountInr: recharge.amountInr,
+      status: 'pending',
+      deliveredDirect: false,
+      createdAt: recharge.createdAt,
+      timestamp: recharge.timestamp,
+    }) ||
+    'N/A';
+
+  const text = [
+    `💳 NEW WALLET RECHARGE REQUEST (₹${recharge.amountInr})`,
+    `RechargeID: ${recharge.rechargeId}`,
+    `Buyer: ${recharge.buyerName}`,
+    `Gmail: ${recharge.buyerGmail || 'N/A'}`,
+    `BuyerTG: ${recharge.buyerTelegram}`,
+    `BuyerChatID: ${buyerChat}`,
+    `UTR: ${recharge.utr}`,
+    `Amount: ₹${recharge.amountInr}`,
+    `Time: ${recharge.createdAt}`,
+    ``,
+    `FamPay / UPI par ₹${recharge.amountInr} check karke Approve dabayein (client ke wallet me balance add ho jayega):`,
+  ].join('\n');
+
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: ownerChatId,
+        text,
+        reply_markup: {
+          inline_keyboard: [
+            [
+              {
+                text: `✅ Approve & Add ₹${recharge.amountInr}`,
+                callback_data: `approverch:${recharge.rechargeId}`,
+              },
+              {
+                text: '❌ Reject UTR',
+                callback_data: `revokerch:${recharge.rechargeId}`,
+              },
+            ],
+          ],
+        },
+      }),
+    });
+    const d = (await r.json()) as { ok?: boolean; description?: string };
+    return { sent: Boolean(d.ok), error: d.description };
+  } catch (err) {
+    return {
+      sent: false,
+      error: err instanceof Error ? err.message : 'Telegram request failed',
+    };
+  }
+}
+
+async function applyRechargeStatus(
+  store: HubStore,
+  recharge: WalletRechargeRecord,
+  nextStatus: 'verified' | 'pending' | 'revoked',
+  source: 'admin' | 'webhook' | 'imap' | 'none'
+): Promise<number> {
+  const prevStatus = recharge.status;
+  recharge.status = nextStatus;
+  recharge.verifiedBy = nextStatus === 'verified' ? source : 'none';
+  recharge.note =
+    nextStatus === 'verified'
+      ? `Wallet credited with ₹${recharge.amountInr} (${source}).`
+      : nextStatus === 'revoked'
+      ? 'Recharge rejected (payment not received).'
+      : 'Waiting Owner confirmation.';
+
+  let updatedBalance = getUserWalletBalance(store, {
+    gmail: recharge.buyerGmail,
+    chatId: recharge.buyerChatId,
+    telegram: recharge.buyerTelegram,
+  });
+
+  if (prevStatus !== 'verified' && nextStatus === 'verified') {
+    updatedBalance = adjustUserWalletBalance(
+      store,
+      {
+        gmail: recharge.buyerGmail,
+        chatId: recharge.buyerChatId,
+        telegram: recharge.buyerTelegram,
+      },
+      recharge.amountInr
+    );
+    const token = (store.settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    const targetChat =
+      recharge.buyerChatId ||
+      resolveBuyerTelegramChatId(store, {
+        orderId: recharge.rechargeId,
+        buyerName: recharge.buyerName,
+        buyerGmail: recharge.buyerGmail,
+        buyerTelegram: recharge.buyerTelegram,
+        appFocus: 'Wallet Recharge',
+        utr: recharge.utr,
+        amountInr: recharge.amountInr,
+        status: 'verified',
+        deliveredDirect: false,
+        createdAt: recharge.createdAt,
+        timestamp: recharge.timestamp,
+      });
+    if (token && token.includes(':') && targetChat) {
+      await sendTelegramMessageWithMarkup(
+        token,
+        targetChat,
+        `✅ WALLET RECHARGE APPROVED!\n\n+₹${recharge.amountInr} (UTR ${recharge.utr}) aapke BlackXera Wallet me add ho gaye hain.\n💰 New Balance: ₹${updatedBalance}\n\nAb aap 1 click me koi bhi Bot Code, Panel ya Website instantly kharid sakte hain!`,
+        [
+          [{ text: '🛒 Open Store Menu', callback_data: 'buyer_menu' }],
+          [{ text: '🤖 Buy Bot Codes', callback_data: 'cat:bot' }],
+        ]
+      ).catch(() => undefined);
+    }
+  } else if (prevStatus === 'verified' && nextStatus === 'revoked') {
+    updatedBalance = adjustUserWalletBalance(
+      store,
+      {
+        gmail: recharge.buyerGmail,
+        chatId: recharge.buyerChatId,
+        telegram: recharge.buyerTelegram,
+      },
+      -recharge.amountInr
+    );
+  }
+
+  return updatedBalance;
 }
 
 function getWebhookCfgSecretKey(): Buffer {
@@ -1483,13 +1913,14 @@ async function broadcastWebsiteToChannels(
   );
 
   const siteUrl = options.websiteUrl.trim() || 'https://blackxera-startup.vercel.app';
+  const bundlePrice = getLiveCatalogItemPrice(store, 'bundle:all-in-one');
   const defaultPromo = [
-    `🚀 ${store.settings.brandName || 'BlackXera Startup'} — Live Portal`,
+    `🚀 ${store.settings.brandName || 'BlackXera Delivery Hub'} — Live Portal`,
     ``,
-    `Only ₹200 me apna complete digital selling startup start karein:`,
+    `Apna complete digital selling startup start karein (Full All-In-One Pack ₹${bundlePrice} · Single items ₹219 se start):`,
     `- Wholesale Real & Cheap Panels (SMM, OTP, Lolzteam-style LZT/HStock/DarkStore TG Accounts)`,
     `- All 6 BlackX Era Ready Python Bots (.py Files Included)`,
-    `- Payment Approve hote hi Bot directly DM me saari files & links bhej deta hai`,
+    `- Instant Wallet Recharge + Auto Bot Delivery`,
     ``,
     `Open Website: ${siteUrl}`,
     `Support: ${store.settings.ownerHandle || '@DEVELOPERxEra'}`,
@@ -1511,7 +1942,7 @@ async function broadcastWebsiteToChannels(
             inline_keyboard: [
               [
                 {
-                  text: '🚀 Open BlackXera Startup (₹200 Kit)',
+                  text: `🚀 Open BlackXera Store (Full Pack ₹${bundlePrice})`,
                   url: siteUrl,
                 },
               ],
@@ -2229,10 +2660,13 @@ export function registerGatewayRoutes(app: Express): void {
       const isOwnerRestrictedAction =
         dataStr.startsWith('approve:') ||
         dataStr.startsWith('revoke:') ||
-        dataStr.startsWith('owner_');
+        dataStr.startsWith('approverch:') ||
+        dataStr.startsWith('revokerch:') ||
+        dataStr.startsWith('owner_') ||
+        dataStr.startsWith('adm:');
 
       if (isOwnerRestrictedAction && !isOwnerCaller) {
-        await answerCq('Access Denied: Sirf Owner hi yeh action le sakta hai.', true);
+        await answerCq('⛔ Access Denied: Sirf Bot Owner hi Admin Panel & approvals access kar sakta hai.', true);
         res.json({ ok: true });
         return;
       }
@@ -2255,7 +2689,138 @@ export function registerGatewayRoutes(app: Express): void {
       if (dataStr === 'buyer_menu') {
         await answerCq('Store Menu');
         writeStore(store);
-        await sendBuyerStoreMenu(token, store, cqChatId);
+        await sendBuyerStoreMenu(token, store, cqChatId, undefined, {
+          isOwner: isOwnerCaller,
+          firstName: cqFirst,
+          username: cqUser,
+        });
+        res.json({ ok: true });
+        return;
+      }
+
+      if (dataStr === 'bot_recharge') {
+        await answerCq('Select Recharge Amount (Min ₹200)');
+        const snap = buildBotUserSnapshot(store, cqChatId, { firstName: cqFirst, username: cqUser });
+        await sendTelegramMessageWithMarkup(
+          token,
+          cqChatId,
+          [
+            `💳 WALLET RECHARGE — BLACKXERA HUB`,
+            `Current Wallet Balance: ₹${snap.balanceInr}`,
+            `Minimum Deposit: ₹200`,
+            ``,
+            `Neeche se amount chunein ya custom amount ke liye "/recharge 350" bhejein:`,
+          ].join('\n'),
+          [
+            [
+              { text: '➕ ₹200', callback_data: 'rchamt:200' },
+              { text: '➕ ₹500', callback_data: 'rchamt:500' },
+            ],
+            [
+              { text: '➕ ₹1,000', callback_data: 'rchamt:1000' },
+              { text: '➕ ₹2,000', callback_data: 'rchamt:2000' },
+            ],
+            [{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }],
+          ]
+        );
+        writeStore(store);
+        res.json({ ok: true });
+        return;
+      }
+
+      if (dataStr.startsWith('rchamt:')) {
+        const amt = Math.max(200, Math.round(Number(dataStr.slice('rchamt:'.length)) || 200));
+        await answerCq(`Generating ₹${amt} Recharge QR...`);
+        await sendUpiQrRechargeInBot(token, store, cqChatId, amt, {
+          firstName: cqFirst,
+          username: cqUser,
+        });
+        writeStore(store);
+        res.json({ ok: true });
+        return;
+      }
+
+      if (dataStr === 'bot_profile') {
+        const snap = buildBotUserSnapshot(store, cqChatId, { firstName: cqFirst, username: cqUser });
+        await answerCq(`Balance: ₹${snap.balanceInr}`);
+        await sendTelegramMessageWithMarkup(
+          token,
+          cqChatId,
+          [
+            `👤 BLACKXERA ACCOUNT PROFILE`,
+            ``,
+            `• Name: ${snap.displayName}`,
+            `• Telegram ID: ${cqChatId}`,
+            `• Linked Gmail: ${snap.userAcc?.gmail || 'Not linked yet (Website par same TG se Login karein)'}`,
+            `• Wallet Balance: ₹${snap.balanceInr}`,
+            `• Unlocked Items: ${snap.unlockedCount}`,
+          ].join('\n'),
+          [
+            [{ text: '💳 Recharge Wallet (Min ₹200)', callback_data: 'bot_recharge' }],
+            [{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }],
+          ]
+        );
+        res.json({ ok: true });
+        return;
+      }
+
+      if (dataStr.startsWith('walletbuy:')) {
+        const targetId = dataStr.slice('walletbuy:'.length);
+        const itemObj = getBackendCatalogItem(targetId);
+        const price = getLiveCatalogItemPrice(store, itemObj.id);
+        const snap = buildBotUserSnapshot(store, cqChatId, { firstName: cqFirst, username: cqUser });
+        if (snap.balanceInr < price) {
+          await answerCq(`Balance kam hai (₹${snap.balanceInr} / ₹${price}). Pehle recharge karein!`, true);
+          res.json({ ok: true });
+          return;
+        }
+        const newBal = adjustUserWalletBalance(
+          store,
+          { gmail: snap.userAcc?.gmail, chatId: cqChatId, telegram: cqUser },
+          -price
+        );
+        const orderId = `WAL-${Math.floor(10000 + Math.random() * 89999)}`;
+        const nowLabel = new Date().toLocaleString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        });
+        const newOrder: StartupPurchaseRecord = {
+          orderId,
+          buyerName: snap.displayName,
+          buyerGmail:
+            snap.userAcc?.gmail ||
+            `${(cqUserLower || `tg${cqChatId}`).replace(/[^a-z0-9._+-]/g, '')}@gmail.com`,
+          buyerTelegram: cqUser ? `@${cqUser}` : cqChatId,
+          buyerChatId: cqChatId,
+          itemId: itemObj.id,
+          itemCategory: itemObj.category,
+          appFocus: itemObj.title,
+          utr: `WALLET-${Date.now().toString().slice(-6)}`,
+          amountInr: price,
+          status: 'verified',
+          verifiedBy: 'admin',
+          verificationNote: `Instant purchase from BlackXera Wallet (Remaining balance ₹${newBal}).`,
+          deliveredDirect: false,
+          createdAt: nowLabel,
+          timestamp: Date.now(),
+        };
+        const delivery = await dispatchTelegramForVerifiedOrder(store, newOrder);
+        newOrder.deliveredDirect = delivery.deliveredDirect;
+        newOrder.claimDeepLink = delivery.claimDeepLink;
+        const existingOrders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+        store.startupOrders = [newOrder, ...existingOrders];
+        if (store.pendingBotSelections?.[cqChatId]) delete store.pendingBotSelections[cqChatId];
+        writeStore(store);
+        await answerCq(`Purchased! Remaining Balance: ₹${newBal}`);
+        await sendTelegramLongText(
+          token,
+          cqChatId,
+          `✅ Wallet Purchase Confirmed! (${orderId})\nItem: ${itemObj.title}\nPaid: ₹${price} | Remaining Balance: ₹${newBal}`
+        );
         res.json({ ok: true });
         return;
       }
@@ -2301,7 +2866,7 @@ export function registerGatewayRoutes(app: Express): void {
       if (dataStr.startsWith('buyitem:')) {
         const targetId = dataStr.slice('buyitem:'.length);
         const itemObj = getBackendCatalogItem(targetId);
-        await answerCq(`Generating QR for ₹${getLiveCatalogItemPrice(store, itemObj.id)}...`);
+        await answerCq(`Loading checkout for ₹${getLiveCatalogItemPrice(store, itemObj.id)}...`);
         await sendUpiQrCheckoutInBot(token, store, cqChatId, itemObj);
         writeStore(store);
         res.json({ ok: true });
@@ -2363,17 +2928,15 @@ export function registerGatewayRoutes(app: Express): void {
           token,
           cqChatId,
           [
-            `📖 HOW TO USE BLACKX ERA BOTS (PHONE / TERMUX YA PC):`,
+            `📖 HOW TO USE BLACKX ERA BOTS & RECHARGE WALLET:`,
             ``,
-            `Step 1: Telegram par @BotFather se naya bot banayein aur BOT_TOKEN copy karein.`,
-            `Step 2: Is bot ko /myid bhejkar apna OWNER_ID copy karein.`,
-            `Step 3: Downloaded .py file me BOT_TOKEN, OWNER_ID aur UPI_ID (ya Panel API key) dalein.`,
+            `Step 1: Wallet Recharge dabayein (Min ₹200) -> UPI par pay karke 12-digit UTR bhejein.`,
+            `Step 2: Approve hote hi Balance wallet me add hoga — 1 click me koi bhi Bot/Panel/Website unlock karein.`,
+            `Step 3: Telegram par @BotFather se bot token lein aur /myid se apna ID copy karein.`,
             `Step 4: Phone (Termux) ya PC/VPS par run karein:`,
             `  pkg install python -y`,
             `  pip install pyTelegramBotAPI requests telethon`,
             `  python blackxera_tg_account_selling_bot.py`,
-            ``,
-            `Step 5: Account Panels (Lolzteam / HStock / DarkStore / DragonSIM / AccsMarket) me $1–$5 USDT/LTC test balance add karke pehla account verify karein!`,
           ].join('\n'),
           [[{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }]]
         );
@@ -2391,7 +2954,7 @@ export function registerGatewayRoutes(app: Express): void {
           );
         });
         if (verifiedOrder || isOwnerCaller) {
-          await answerCq('Sending Full Kit + 6 Bots...');
+          await answerCq('Sending Your Verified Files & Links...');
           const targetOrder: StartupPurchaseRecord = verifiedOrder || {
             orderId: 'OWNER-KIT',
             buyerName: cqFirst || 'Owner Admin',
@@ -2400,7 +2963,7 @@ export function registerGatewayRoutes(app: Express): void {
             buyerChatId: cqChatId,
             appFocus: 'Complete Kit + 6 BlackX Era Bots',
             utr: 'OWNER-VERIFIED',
-            amountInr: store.settings.startupPriceInr || 200,
+            amountInr: getLiveCatalogItemPrice(store, 'bundle:all-in-one'),
             status: 'verified',
             verifiedBy: 'admin',
             deliveredDirect: true,
@@ -2425,14 +2988,18 @@ export function registerGatewayRoutes(app: Express): void {
           await sendTelegramMessageWithMarkup(
             token,
             cqChatId,
-            `⏳ Order ${pendingOrder.orderId} (UTR ${pendingOrder.utr}) abhi Owner approval me hai. Approve hote hi all 6 BlackX Era .py files + panel links yahin bhej diye jayenge!`,
+            `⏳ Order ${pendingOrder.orderId} (UTR ${pendingOrder.utr}) abhi Owner approval me hai. Approve hote hi files + panel links yahin bhej diye jayenge!`,
             [[{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }]]
           );
           res.json({ ok: true });
           return;
         }
         await answerCq('No verified order found yet.');
-        await sendBuyerStoreMenu(token, store, cqChatId);
+        await sendBuyerStoreMenu(token, store, cqChatId, undefined, {
+          isOwner: isOwnerCaller,
+          firstName: cqFirst,
+          username: cqUser,
+        });
         res.json({ ok: true });
         return;
       }
@@ -2453,7 +3020,8 @@ export function registerGatewayRoutes(app: Express): void {
             );
           });
         if (!hasVerified) {
-          await answerCq('Pehle ₹200 pack buy & approve karwayein!', true);
+          const minPrice = getLiveCatalogItemPrice(store, 'bundle:all-in-one');
+          await answerCq(`Pehle Pack (₹${minPrice}) ya Bot buy & approve karwayein!`, true);
           res.json({ ok: true });
           return;
         }
@@ -2474,8 +3042,30 @@ export function registerGatewayRoutes(app: Express): void {
         return;
       }
 
-      // Owner-Only Dashboard Callbacks inside Bot
-      if (dataStr === 'owner_send_codes') {
+      // Strictly Owner-Only Admin Panel Callbacks inside Bot
+      if (dataStr === 'adm:menu') {
+        await answerCq('Owner Admin Panel');
+        writeStore(store);
+        await sendOwnerCommandMenu(token, store, cqChatId);
+        res.json({ ok: true });
+        return;
+      }
+
+      if (dataStr === 'adm:prices') {
+        await answerCq('Live Catalog Prices');
+        const summary = BACKEND_STORE_CATALOG.map(
+          (x) => `• ${x.id} -> ₹${getLiveCatalogItemPrice(store, x.id)}`
+        ).join('\n');
+        await sendTelegramLongText(
+          token,
+          cqChatId,
+          `💰 LIVE CATALOG PRICES (Minimum ₹200 enforced):\n\n${summary}\n\nPrice badalne ke liye bhejein:\n/setprice <itemId> <priceInr>\nExample: /setprice bot:blackxera-tg-account-seller 399`
+        );
+        res.json({ ok: true });
+        return;
+      }
+
+      if (dataStr === 'owner_send_codes' || dataStr === 'adm:sendcodes') {
         await answerCq('Sending Full Kit + All 6 .py files...');
         const ownerSample: StartupPurchaseRecord = {
           orderId: 'OWNER-KIT',
@@ -2485,7 +3075,7 @@ export function registerGatewayRoutes(app: Express): void {
           buyerChatId: cqChatId,
           appFocus: 'Complete Kit + 6 BlackX Era Bots',
           utr: 'OWNER-ACCESS',
-          amountInr: store.settings.startupPriceInr || 200,
+          amountInr: getLiveCatalogItemPrice(store, 'bundle:all-in-one'),
           status: 'verified',
           verifiedBy: 'admin',
           deliveredDirect: true,
@@ -2500,12 +3090,12 @@ export function registerGatewayRoutes(app: Express): void {
         return;
       }
 
-      if (dataStr === 'owner_pending') {
+      if (dataStr === 'owner_pending' || dataStr === 'adm:pending') {
         const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
         const pendingOrders = orders.filter((o) => o.status === 'pending').slice(0, 10);
         await answerCq(`${pendingOrders.length} pending orders`);
         if (pendingOrders.length === 0) {
-          await sendTelegramLongText(token, cqChatId, 'Koi pending approval nahi hai.');
+          await sendTelegramLongText(token, cqChatId, 'Koi pending order approval nahi hai.');
         } else {
           for (const po of pendingOrders) {
             await notifyOwnerPendingPaymentInTelegram(store, po);
@@ -2516,7 +3106,23 @@ export function registerGatewayRoutes(app: Express): void {
         return;
       }
 
-      if (dataStr === 'owner_post_channels') {
+      if (dataStr === 'adm:recharges') {
+        const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
+        const pendingRecharges = recharges.filter((r) => r.status === 'pending').slice(0, 10);
+        await answerCq(`${pendingRecharges.length} pending recharges`);
+        if (pendingRecharges.length === 0) {
+          await sendTelegramLongText(token, cqChatId, 'Koi pending recharge request nahi hai.');
+        } else {
+          for (const pr of pendingRecharges) {
+            await notifyOwnerPendingRechargeInTelegram(store, pr);
+          }
+        }
+        writeStore(store);
+        res.json({ ok: true });
+        return;
+      }
+
+      if (dataStr === 'owner_post_channels' || dataStr === 'adm:channels') {
         const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || 'blackxera-startup.vercel.app').split(',')[0].trim();
         const protoHeader = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
         const websiteUrl =
@@ -2546,10 +3152,65 @@ export function registerGatewayRoutes(app: Express): void {
         return;
       }
 
-      const [action, targetOrderId] = dataStr.split(':');
-      if ((action === 'approve' || action === 'revoke') && targetOrderId) {
+      const [action, targetId] = dataStr.split(':');
+      if ((action === 'approverch' || action === 'revokerch') && targetId) {
+        const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
+        let rchObj = recharges.find((r) => r.rechargeId === targetId);
+        if (!rchObj && cq.message?.text) {
+          const msgTxt = cq.message.text;
+          const grab = (key: string) =>
+            msgTxt.match(new RegExp(`^${key}:\\s*(.+)$`, 'mi'))?.[1]?.trim() || '';
+          const parsedChatId = grab('BuyerChatID');
+          rchObj = {
+            rechargeId: targetId,
+            buyerName: grab('Buyer') || 'Client',
+            buyerGmail: grab('Gmail') === 'N/A' ? undefined : grab('Gmail'),
+            buyerTelegram: grab('BuyerTG') || '',
+            buyerChatId: /^-?\d+$/.test(parsedChatId) ? parsedChatId : undefined,
+            amountInr: Math.max(200, Number(grab('Amount').replace(/[^\d.]/g, '')) || 200),
+            utr: grab('UTR') || '',
+            status: 'pending',
+            verifiedBy: 'none',
+            createdAt: grab('Time') || new Date().toLocaleString('en-IN'),
+            timestamp: Date.now(),
+          };
+        }
+        if (rchObj) {
+          const nextStatus = action === 'approverch' ? 'verified' : 'revoked';
+          const newBal = await applyRechargeStatus(store, rchObj, nextStatus, 'admin');
+          store.walletRecharges = [
+            rchObj,
+            ...recharges.filter((r) => r.rechargeId !== rchObj!.rechargeId),
+          ];
+          writeStore(store);
+          await answerCq(
+            nextStatus === 'verified'
+              ? `Approved! +₹${rchObj.amountInr} added (New Bal: ₹${newBal})`
+              : 'Recharge rejected.'
+          );
+          if (cq.message?.message_id) {
+            const statusLine =
+              nextStatus === 'verified'
+                ? `✅ RECHARGE APPROVED! +₹${rchObj.amountInr} added to ${rchObj.buyerTelegram || rchObj.buyerName} (New Bal: ₹${newBal})`
+                : `❌ RECHARGE REJECTED (${rchObj.rechargeId})`;
+            await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: cqChatId,
+                message_id: cq.message.message_id,
+                text: `${cq.message.text || rchObj.rechargeId}\n\n${statusLine}`,
+              }),
+            }).catch(() => undefined);
+          }
+        }
+        res.json({ ok: true });
+        return;
+      }
+
+      if ((action === 'approve' || action === 'revoke') && targetId) {
         const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
-        let orderObj = orders.find((o) => o.orderId === targetOrderId);
+        let orderObj = orders.find((o) => o.orderId === targetId);
 
         // Cold-container resilience: rebuild minimal order context from the Owner alert message if needed
         if (!orderObj && cq.message?.text) {
@@ -2559,7 +3220,7 @@ export function registerGatewayRoutes(app: Express): void {
           const parsedChatId = grab('BuyerChatID');
           const parsedItemId = grab('ItemID') || 'bundle:all-in-one';
           orderObj = {
-            orderId: targetOrderId,
+            orderId: targetId,
             buyerName: grab('Buyer') || 'Client',
             buyerGmail: grab('Gmail') || 'buyer@gmail.com',
             buyerTelegram: grab('BuyerTG') || '',
@@ -2568,7 +3229,7 @@ export function registerGatewayRoutes(app: Express): void {
             itemCategory: getBackendCatalogItem(parsedItemId).category,
             appFocus: grab('App') || getBackendCatalogItem(parsedItemId).title,
             utr: grab('UTR') || '',
-            amountInr: Number(grab('Amount').replace(/[^\d.]/g, '')) || 200,
+            amountInr: Math.max(200, Number(grab('Amount').replace(/[^\d.]/g, '')) || 799),
             status: 'pending',
             verifiedBy: 'none',
             deliveredDirect: false,
@@ -2787,7 +3448,7 @@ export function registerGatewayRoutes(app: Express): void {
       if (
         lowerText.startsWith('/vault') ||
         lowerText.startsWith('/owner') ||
-        lowerText === '/start'
+        lowerText.startsWith('/admin')
       ) {
         writeStore(store);
         await sendOwnerCommandMenu(token, store, chatId);
@@ -2804,7 +3465,7 @@ export function registerGatewayRoutes(app: Express): void {
           buyerChatId: chatId,
           appFocus: 'Complete Kit + 6 BlackX Era Bots',
           utr: 'OWNER-ACCESS',
-          amountInr: store.settings.startupPriceInr || 200,
+          amountInr: getLiveCatalogItemPrice(store, 'bundle:all-in-one'),
           status: 'verified',
           verifiedBy: 'admin',
           deliveredDirect: true,
@@ -2823,14 +3484,14 @@ export function registerGatewayRoutes(app: Express): void {
         const parts = text.split(/\s+/);
         const itemId = parts[1]?.trim();
         const newPrice = Number(parts[2]);
-        if (!itemId || !Number.isFinite(newPrice) || newPrice < 1) {
+        if (!itemId || !Number.isFinite(newPrice) || newPrice < 200) {
           const summary = BACKEND_STORE_CATALOG.map(
             (x) => `${x.id} -> ₹${getLiveCatalogItemPrice(store, x.id)}`
           ).join('\n');
           await sendTelegramLongText(
             token,
             chatId,
-            `Usage: /setprice <itemId> <priceInr>\nExample: /setprice bundle:all-in-one 199\n\nLive Catalog IDs:\n${summary}`
+            `Minimum ₹200 required!\nUsage: /setprice <itemId> <priceInr>\nExample: /setprice bot:blackxera-tg-account-seller 349\n\nLive Catalog IDs:\n${summary}`
           );
           res.json({ ok: true });
           return;
@@ -2841,7 +3502,7 @@ export function registerGatewayRoutes(app: Express): void {
           res.json({ ok: true });
           return;
         }
-        const rounded = Math.round(newPrice);
+        const rounded = Math.max(200, Math.round(newPrice));
         if (matchedItem.id === 'bundle:all-in-one') {
           store.settings.startupPriceInr = rounded;
         } else {
@@ -2858,17 +3519,54 @@ export function registerGatewayRoutes(app: Express): void {
         return;
       }
 
+      if (lowerText.startsWith('/addbal')) {
+        const parts = text.split(/\s+/);
+        const targetRef = parts[1]?.trim();
+        const amt = Math.round(Number(parts[2] || 0));
+        if (!targetRef || !Number.isFinite(amt) || amt === 0) {
+          await sendTelegramLongText(
+            token,
+            chatId,
+            'Usage: /addbal <@username | chatId | buyer@gmail.com> <amountInr>\nExample: /addbal @clientuser 500'
+          );
+          res.json({ ok: true });
+          return;
+        }
+        const isMail = targetRef.includes('@') && targetRef.toLowerCase().endsWith('.com');
+        const targetChat = /^-?\d+$/.test(targetRef) ? targetRef : undefined;
+        const newBal = adjustUserWalletBalance(
+          store,
+          {
+            gmail: isMail ? targetRef.toLowerCase() : undefined,
+            chatId: targetChat,
+            telegram: !isMail && !targetChat ? targetRef : undefined,
+          },
+          amt
+        );
+        writeStore(store);
+        await sendTelegramLongText(
+          token,
+          chatId,
+          `✅ Wallet Updated for ${targetRef}!\nChange: ${amt >= 0 ? '+' : ''}₹${amt}\nNew Balance: ₹${newBal}`
+        );
+        res.json({ ok: true });
+        return;
+      }
+
       if (lowerText.startsWith('/addorder')) {
         const parts = text.split(/\s+/);
         const buyerTarget = parts[1]?.trim();
         const itemId = (parts[2] || 'bundle:all-in-one').trim();
         const itemObj = getBackendCatalogItem(itemId);
-        const amt = parts[3] && Number(parts[3]) > 0 ? Math.round(Number(parts[3])) : getLiveCatalogItemPrice(store, itemObj.id);
+        const amt =
+          parts[3] && Number(parts[3]) >= 200
+            ? Math.round(Number(parts[3]))
+            : getLiveCatalogItemPrice(store, itemObj.id);
         if (!buyerTarget) {
           await sendTelegramLongText(
             token,
             chatId,
-            `Usage: /addorder <@tg_ya_gmail> [itemId] [amountInr]\nExample: /addorder @clientuser bundle:all-in-one 200`
+            `Usage: /addorder <@tg_ya_gmail> [itemId] [amountInr]\nExample: /addorder @clientuser bundle:all-in-one 799`
           );
           res.json({ ok: true });
           return;
@@ -2925,7 +3623,33 @@ export function registerGatewayRoutes(app: Express): void {
         return;
       }
 
-      if (!lowerText.startsWith('/myid') && !lowerText.startsWith('/menu') && !lowerText.startsWith('/buy')) {
+      if (lowerText.startsWith('/recharges')) {
+        const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
+        const pendingRecharges = recharges.filter((r) => r.status === 'pending').slice(0, 10);
+        writeStore(store);
+        if (pendingRecharges.length === 0) {
+          await sendTelegramLongText(token, chatId, 'Koi pending wallet recharge nahi hai.');
+        } else {
+          for (const pr of pendingRecharges) {
+            await notifyOwnerPendingRechargeInTelegram(store, pr);
+          }
+        }
+        res.json({ ok: true });
+        return;
+      }
+
+      if (
+        !lowerText.startsWith('/start') &&
+        !lowerText.startsWith('/myid') &&
+        !lowerText.startsWith('/menu') &&
+        !lowerText.startsWith('/buy') &&
+        !lowerText.startsWith('/recharge') &&
+        !lowerText.startsWith('/balance') &&
+        !lowerText.startsWith('/panels') &&
+        !lowerText.startsWith('/websites') &&
+        !lowerText.startsWith('/howto') &&
+        !lowerText.startsWith('/help')
+      ) {
         const hasAttachment = Boolean(msg.document || msg.video || msg.photo || msg.audio);
         if (hasAttachment || (text && !text.startsWith('/'))) {
           const items = Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems : [];
@@ -2946,6 +3670,18 @@ export function registerGatewayRoutes(app: Express): void {
           return;
         }
       }
+    } else if (
+      /^\/(admin|owner|pending|recharges|setprice|addorder|addbal|addchannel|postchannels|postwebsite|vault|clearvault)\b/i.test(
+        lowerText
+      )
+    ) {
+      await sendTelegramLongText(
+        token,
+        chatId,
+        '⛔ Access Denied: Yeh Admin command sirf Bot Owner ke liye hai.'
+      );
+      res.json({ ok: true });
+      return;
     }
 
     if (lowerText.startsWith('/myid')) {
@@ -2954,6 +3690,55 @@ export function registerGatewayRoutes(app: Express): void {
         token,
         chatId,
         `Your Telegram Chat ID: ${chatId}\nUsername: ${username ? '@' + username : 'Not set'}`
+      );
+      res.json({ ok: true });
+      return;
+    }
+
+    if (lowerText.startsWith('/balance')) {
+      const snap = buildBotUserSnapshot(store, chatId, { firstName, username });
+      writeStore(store);
+      await sendTelegramMessageWithMarkup(
+        token,
+        chatId,
+        `💰 BlackXera Wallet Balance: ₹${snap.balanceInr}\n🔓 Unlocked Items: ${snap.unlockedCount}\n\nMinimum Recharge: ₹200`,
+        [
+          [{ text: '💳 Recharge Wallet (Min ₹200)', callback_data: 'bot_recharge' }],
+          [{ text: '⬅️ Store Menu', callback_data: 'buyer_menu' }],
+        ]
+      );
+      res.json({ ok: true });
+      return;
+    }
+
+    if (lowerText.startsWith('/recharge')) {
+      const argAmt = Number(text.replace(/^\/recharge\s*/i, '').trim());
+      if (Number.isFinite(argAmt) && argAmt >= 200) {
+        await sendUpiQrRechargeInBot(token, store, chatId, Math.round(argAmt), {
+          firstName,
+          username,
+        });
+        writeStore(store);
+        res.json({ ok: true });
+        return;
+      }
+      const snap = buildBotUserSnapshot(store, chatId, { firstName, username });
+      writeStore(store);
+      await sendTelegramMessageWithMarkup(
+        token,
+        chatId,
+        `💳 WALLET RECHARGE (Min ₹200)\nCurrent Balance: ₹${snap.balanceInr}\n\nAmount chunein ya "/recharge 500" bhejein:`,
+        [
+          [
+            { text: '➕ ₹200', callback_data: 'rchamt:200' },
+            { text: '➕ ₹500', callback_data: 'rchamt:500' },
+          ],
+          [
+            { text: '➕ ₹1,000', callback_data: 'rchamt:1000' },
+            { text: '➕ ₹2,000', callback_data: 'rchamt:2000' },
+          ],
+          [{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }],
+        ]
       );
       res.json({ ok: true });
       return;
@@ -2968,7 +3753,7 @@ export function registerGatewayRoutes(app: Express): void {
     }
 
     if (lowerText.startsWith('/bots')) {
-      const price = store.settings.startupPriceInr || 200;
+      const price = getLiveCatalogItemPrice(store, 'bundle:all-in-one');
       const lines = BLACKXERA_DELIVERABLE_PY_SCRIPTS.map(
         (b, i) => `${i + 1}. ${b.title} (${b.filename})\n   ${b.summary}`
       ).join('\n\n');
@@ -2978,7 +3763,8 @@ export function registerGatewayRoutes(app: Express): void {
         chatId,
         `🤖 BLACKX ERA — 6 READY BOT FILES:\n\n${lines}`,
         [
-          [{ text: `🛒 Buy All 6 Bots + Panels (₹${price})`, callback_data: 'bot_buy' }],
+          [{ text: '🛒 Buy Bots Individually', callback_data: 'cat:bot' }],
+          [{ text: `💎 Buy Full Pack (₹${price})`, callback_data: 'buyitem:bundle:all-in-one' }],
           [{ text: '📦 My Orders & Download', callback_data: 'bot_myorders' }],
         ]
       );
@@ -2988,7 +3774,11 @@ export function registerGatewayRoutes(app: Express): void {
 
     if (lowerText.startsWith('/panels') || lowerText.startsWith('/menu')) {
       writeStore(store);
-      await sendBuyerStoreMenu(token, store, chatId);
+      await sendBuyerStoreMenu(token, store, chatId, undefined, {
+        isOwner: isOwnerSender,
+        firstName,
+        username,
+      });
       res.json({ ok: true });
       return;
     }
@@ -3012,8 +3802,8 @@ export function registerGatewayRoutes(app: Express): void {
           `Step 5: Account Panels (Lolzteam / HStock / DarkStore / DragonSIM / AccsMarket) me $1-$5 USDT/LTC test balance add karke pehla account verify karein!`,
         ].join('\n'),
         [
-          [{ text: '🛒 Buy All 6 Bots + Panels', callback_data: 'bot_buy' }],
-          [{ text: '⬅️ Back to Menu', callback_data: 'buyer_menu' }],
+          [{ text: '💳 Recharge Wallet (Min ₹200)', callback_data: 'bot_recharge' }],
+          [{ text: '🛒 Open Store Menu', callback_data: 'buyer_menu' }],
         ]
       );
       res.json({ ok: true });
@@ -3040,19 +3830,80 @@ export function registerGatewayRoutes(app: Express): void {
       return;
     }
 
-    // Direct 12-Digit UTR Payment Submission right inside Telegram Bot Chat!
+    // Direct 12-Digit UTR Payment Submission right inside Telegram Bot Chat! (Recharges first, then Item Checkout)
     if (/^\d{12}$/.test(text)) {
       const cleanUtr = text;
       const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+      const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
       const alerts = Array.isArray(store.paymentAlerts) ? store.paymentAlerts : [];
-      const dup = orders.find((o) => o.utr === cleanUtr && o.status !== 'revoked');
-      if (dup) {
+
+      const dupOrder = orders.find((o) => o.utr === cleanUtr && o.status !== 'revoked');
+      const dupRch = recharges.find((r) => r.utr === cleanUtr && r.status !== 'revoked');
+      if (dupOrder || dupRch) {
         writeStore(store);
         await sendTelegramLongText(
           token,
           chatId,
-          `❌ Yeh UTR (${cleanUtr}) pehle hi Order ${dup.orderId} me use ho chuka hai. Nayi payment ka 12-digit UTR bhejein.`
+          `❌ Yeh UTR (${cleanUtr}) pehle hi ${dupOrder ? `Order ${dupOrder.orderId}` : `Recharge ${dupRch!.rechargeId}`} me use ho chuka hai. Nayi payment ka 12-digit UTR bhejein.`
         );
+        res.json({ ok: true });
+        return;
+      }
+
+      const pendingRch = store.pendingBotRecharges?.[chatId];
+      if (pendingRch) {
+        const snap = buildBotUserSnapshot(store, chatId, { firstName, username });
+        const amountInr = Math.max(200, pendingRch.amountInr);
+        const alertMatch = alerts.find((a) => a.utr === cleanUtr && a.amountInr >= amountInr);
+        const rechargeId = `RCH-${Math.floor(10000 + Math.random() * 89999)}`;
+        const nowLabel = new Date().toLocaleString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        });
+
+        const newRch: WalletRechargeRecord = {
+          rechargeId,
+          buyerName: snap.displayName,
+          buyerGmail: snap.userAcc?.gmail,
+          buyerTelegram: username ? `@${username}` : chatId,
+          buyerChatId: chatId,
+          amountInr,
+          utr: cleanUtr,
+          status: 'pending',
+          verifiedBy: 'none',
+          note: 'Waiting Owner confirmation.',
+          createdAt: nowLabel,
+          timestamp: Date.now(),
+        };
+
+        if (store.pendingBotRecharges) {
+          delete store.pendingBotRecharges[chatId];
+        }
+
+        if (alertMatch) {
+          await applyRechargeStatus(store, newRch, 'verified', alertMatch.source);
+          store.walletRecharges = [newRch, ...recharges];
+          writeStore(store);
+        } else {
+          store.walletRecharges = [newRch, ...recharges];
+          const ownerAlert = await notifyOwnerPendingRechargeInTelegram(store, newRch);
+          writeStore(store);
+          await sendTelegramMessageWithMarkup(
+            token,
+            chatId,
+            [
+              `✅ Recharge UTR ${cleanUtr} Submit Ho Gaya! (${rechargeId} · ₹${amountInr})`,
+              ownerAlert.sent
+                ? `Approval request seedha Owner (${store.settings.ownerHandle || '@DEVELOPERxEra'}) ke Telegram me bhej di gayi hai.`
+                : `Owner approve karte hi ₹${amountInr} aapke BlackXera Wallet me add ho jayenge.`,
+            ].join('\n\n'),
+            [[{ text: '👤 Check Wallet Balance', callback_data: 'bot_profile' }]]
+          );
+        }
         res.json({ ok: true });
         return;
       }
@@ -3153,7 +4004,7 @@ export function registerGatewayRoutes(app: Express): void {
     if (startArg && !startArg.startsWith('login_')) {
       matchedOrder = orders.find((o) => o.orderId.toLowerCase() === startArg.toLowerCase());
     }
-    if (!matchedOrder) {
+    if (!matchedOrder && !isOwnerSender) {
       matchedOrder = orders.find((o) => {
         const tg = (o.buyerTelegram || '').trim().toLowerCase().replace(/^@/, '');
         return (
@@ -3165,9 +4016,9 @@ export function registerGatewayRoutes(app: Express): void {
       });
     }
 
-    if (matchedOrder) {
+    if (matchedOrder && (startArg || matchedOrder.status === 'pending')) {
       matchedOrder.buyerChatId = chatId;
-      if (matchedOrder.status === 'verified') {
+      if (matchedOrder.status === 'verified' && startArg && !startArg.startsWith('login_')) {
         const delivery = await dispatchTelegramForVerifiedOrder(store, matchedOrder);
         matchedOrder.deliveredDirect = delivery.deliveredDirect;
         matchedOrder.claimDeepLink = delivery.claimDeepLink;
@@ -3187,25 +4038,15 @@ export function registerGatewayRoutes(app: Express): void {
         await sendTelegramMessageWithMarkup(
           token,
           chatId,
-          `⏳ Order ${matchedOrder.orderId} (₹${matchedOrder.amountInr} · UTR ${matchedOrder.utr}) Connected!\n\nAbhi Owner verification pending me hai. Jaise hi Owner Bot me Approve dabayenge, saare panel links (Lolzteam alternatives + SMM + OTP) aur all 6 BlackX Era .py bot files turant yahan aa jayenge.`,
+          `⏳ Order ${matchedOrder.orderId} (₹${matchedOrder.amountInr} · UTR ${matchedOrder.utr}) Connected!\n\nAbhi Owner verification pending me hai. Jaise hi Owner Bot me Approve dabayenge, saare panel links + bots yahin aa jayenge.`,
           [
             [{ text: '📦 Refresh My Order', callback_data: 'bot_myorders' }],
-            [{ text: '🤖 View 6 Bots List', callback_data: 'bot_list' }],
+            [{ text: '💳 Store & Wallet Menu', callback_data: 'buyer_menu' }],
           ]
         );
         res.json({ ok: true });
         return;
       }
-
-      writeStore(store);
-      await sendBuyerStoreMenu(
-        token,
-        store,
-        chatId,
-        `❌ Order ${matchedOrder.orderId} approve nahi hua (${matchedOrder.verificationNote || 'Payment not verified'}). Nayi ₹${store.settings.startupPriceInr || 200} payment karke UTR bhejein ya ${store.settings.ownerHandle} se contact karein.`
-      );
-      res.json({ ok: true });
-      return;
     }
 
     writeStore(store);
@@ -3214,8 +4055,14 @@ export function registerGatewayRoutes(app: Express): void {
       store,
       chatId,
       linkedUser
-        ? `🚀 ${store.settings.brandName} Bot Connected!\n\nWelcome ${linkedUser.name} (${linkedUser.gmail})! Aapka web account Bot se connect ho chuka hai.\n\nNeeche se ₹${store.settings.startupPriceInr || 200} pack buy karein ya 6 BlackX Era .py Bots & Panels dekhein:`
-        : undefined
+        ? `🚀 ${store.settings.brandName} Connected!\n\nWelcome ${linkedUser.name} (${linkedUser.gmail})! Aapka web account & Wallet Bot se sync ho chuke hain.`
+        : undefined,
+      {
+        isOwner: isOwnerSender,
+        firstName,
+        username,
+        userAcc: linkedUser,
+      }
     );
     res.json({ ok: true });
   });
@@ -3532,6 +4379,10 @@ export function registerGatewayRoutes(app: Express): void {
       store.startupUsers = [created, ...users];
       writeStore(store);
       const { botUsername, botStartLink } = buildBotInfoForUser(created.id);
+      const balanceInr = getUserWalletBalance(store, {
+        gmail: created.gmail,
+        telegram: created.telegramId,
+      });
       res.json({
         ok: true,
         botUsername,
@@ -3544,6 +4395,7 @@ export function registerGatewayRoutes(app: Express): void {
           joinedAt: created.joinedAt,
           lastLoginAt: created.lastLoginAt,
           isAdmin: isOwnerAdminEmail(created.gmail),
+          walletBalanceInr: balanceInr,
         },
       });
       return;
@@ -3601,6 +4453,10 @@ export function registerGatewayRoutes(app: Express): void {
     ) {
       store.settings.ownerChatId = (userAccount.telegramId || cleanTg).trim();
     }
+    const balanceInr = getUserWalletBalance(store, {
+      gmail: userAccount.gmail,
+      telegram: userAccount.telegramId,
+    });
     writeStore(store);
 
     const allOrders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
@@ -3625,6 +4481,7 @@ export function registerGatewayRoutes(app: Express): void {
         joinedAt: userAccount.joinedAt,
         lastLoginAt: userAccount.lastLoginAt,
         isAdmin: isOwnerAdminEmail(userAccount.gmail),
+        walletBalanceInr: balanceInr,
       },
       orders: userOrders,
     });
@@ -3652,8 +4509,255 @@ export function registerGatewayRoutes(app: Express): void {
       webhookUrl: store.settings.telegramBotWebhookUrl || '',
       vaultFilesCount,
       upiId: (store.settings.upiId || process.env.OWNER_UPI_ID || 'sihagchoudhary1@fam').trim(),
-      startupPriceInr: store.settings.startupPriceInr || 200,
+      startupPriceInr: getLiveCatalogItemPrice(store, 'bundle:all-in-one'),
       itemPrices: store.settings.itemPrices || {},
+    });
+  });
+
+  app.get('/api/startup/wallet', (req, res) => {
+    const gmail = String(req.query.gmail || '').trim().toLowerCase();
+    const telegram = String(req.query.telegram || '').trim();
+    const chatId = String(req.query.chatId || '').trim();
+    if (!gmail && !telegram && !chatId) {
+      res.status(400).json({ ok: false, error: 'gmail, telegram or chatId required' });
+      return;
+    }
+    const store = readStore();
+    const balanceInr = getUserWalletBalance(store, { gmail, telegram, chatId });
+    const recharges = (Array.isArray(store.walletRecharges) ? store.walletRecharges : []).filter(
+      (r) =>
+        (gmail && r.buyerGmail?.toLowerCase() === gmail) ||
+        (chatId && r.buyerChatId === chatId) ||
+        (telegram &&
+          r.buyerTelegram.toLowerCase().replace(/^@/, '') ===
+            telegram.toLowerCase().replace(/^@/, ''))
+    );
+    writeStore(store);
+    res.json({ ok: true, balanceInr, recharges });
+  });
+
+  app.post('/api/startup/wallet/recharge', async (req, res) => {
+    const { buyerName, buyerGmail, buyerTelegram, amountInr, utr } = req.body as {
+      buyerName?: string;
+      buyerGmail?: string;
+      buyerTelegram?: string;
+      amountInr?: number;
+      utr?: string;
+    };
+    const store = readStore();
+    const cleanGmail = (buyerGmail || '').trim().toLowerCase();
+    const cleanUtr = (utr || '').replace(/\s+/g, '');
+    const cleanTg = (buyerTelegram || '').trim();
+    const parsedAmt = Math.round(Number(amountInr || 0));
+
+    if (!cleanGmail || !/^[a-z0-9._%+-]+@gmail\.com$/.test(cleanGmail)) {
+      res.status(400).json({ ok: false, error: 'Valid @gmail.com address required.' });
+      return;
+    }
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 200) {
+      res.status(400).json({ ok: false, error: 'Minimum wallet recharge ₹200 hai.' });
+      return;
+    }
+    if (!/^\d{12}$/.test(cleanUtr)) {
+      res.status(400).json({ ok: false, error: 'Valid 12-digit numeric UPI UTR required.' });
+      return;
+    }
+
+    const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
+    const dupOrder = orders.find((o) => o.utr === cleanUtr && o.status !== 'revoked');
+    const dupRch = recharges.find((r) => r.utr === cleanUtr && r.status !== 'revoked');
+    if (dupOrder || dupRch) {
+      res.status(409).json({
+        ok: false,
+        error: `Yeh UTR (${cleanUtr}) pehle hi use ho chuka hai.`,
+      });
+      return;
+    }
+
+    const alerts = Array.isArray(store.paymentAlerts) ? store.paymentAlerts : [];
+    let matchedSource: 'webhook' | 'imap' | 'none' = 'none';
+    const webhookMatch = alerts.find((a) => a.utr === cleanUtr && a.amountInr >= parsedAmt);
+    if (webhookMatch) {
+      matchedSource = webhookMatch.source;
+    } else {
+      const imapEmail = (store.settings.imapEmail || process.env.IMAP_EMAIL || '').trim();
+      const imapPass = (store.settings.imapAppPassword || process.env.IMAP_APP_PASSWORD || '').trim();
+      if (imapEmail && imapPass) {
+        const imapRes = await verifyPaymentViaImap(imapEmail, imapPass, cleanUtr, parsedAmt);
+        if (imapRes.matched) matchedSource = 'imap';
+      }
+    }
+
+    const rechargeId = `RCH-${Math.floor(10000 + Math.random() * 89999)}`;
+    const nowLabel = new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const knownChat = resolveBuyerTelegramChatId(store, {
+      orderId: rechargeId,
+      buyerName: buyerName || cleanGmail.split('@')[0],
+      buyerGmail: cleanGmail,
+      buyerTelegram: cleanTg || '@buyer',
+      appFocus: 'Wallet Recharge',
+      utr: cleanUtr,
+      amountInr: parsedAmt,
+      status: 'pending',
+      deliveredDirect: false,
+      createdAt: nowLabel,
+      timestamp: Date.now(),
+    });
+
+    const record: WalletRechargeRecord = {
+      rechargeId,
+      buyerName: (buyerName || cleanGmail.split('@')[0]).trim(),
+      buyerGmail: cleanGmail,
+      buyerTelegram: cleanTg || '@buyer',
+      buyerChatId: knownChat || undefined,
+      amountInr: parsedAmt,
+      utr: cleanUtr,
+      status: 'pending',
+      verifiedBy: 'none',
+      note: 'Waiting Owner confirmation.',
+      createdAt: nowLabel,
+      timestamp: Date.now(),
+    };
+
+    let balanceInr = getUserWalletBalance(store, { gmail: cleanGmail, telegram: cleanTg });
+    let ownerNotified = false;
+    if (matchedSource !== 'none') {
+      balanceInr = await applyRechargeStatus(store, record, 'verified', matchedSource);
+    } else {
+      const notify = await notifyOwnerPendingRechargeInTelegram(store, record);
+      ownerNotified = notify.sent;
+    }
+
+    store.walletRecharges = [record, ...recharges];
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      verified: record.status === 'verified',
+      ownerNotified,
+      balanceInr,
+      recharge: record,
+    });
+  });
+
+  app.get('/api/startup/wallet/recharge-status', async (req, res) => {
+    const rechargeId = String(req.query.rechargeId || '').trim();
+    if (!rechargeId) {
+      res.status(400).json({ ok: false, error: 'rechargeId required' });
+      return;
+    }
+    const store = readStore();
+    const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
+    const target = recharges.find((r) => r.rechargeId === rechargeId);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Recharge not found' });
+      return;
+    }
+    if (target.status === 'pending') {
+      const alerts = Array.isArray(store.paymentAlerts) ? store.paymentAlerts : [];
+      const alertMatch = alerts.find((a) => a.utr === target.utr && a.amountInr >= target.amountInr);
+      let source: 'webhook' | 'imap' | null = alertMatch ? alertMatch.source : null;
+      if (!source) {
+        const imapEmail = (store.settings.imapEmail || process.env.IMAP_EMAIL || '').trim();
+        const imapPass = (store.settings.imapAppPassword || process.env.IMAP_APP_PASSWORD || '').trim();
+        if (imapEmail && imapPass) {
+          const imapRes = await verifyPaymentViaImap(imapEmail, imapPass, target.utr, target.amountInr);
+          if (imapRes.matched) source = 'imap';
+        }
+      }
+      if (source) {
+        await applyRechargeStatus(store, target, 'verified', source);
+        store.walletRecharges = recharges.map((r) => (r.rechargeId === target.rechargeId ? target : r));
+        writeStore(store);
+      }
+    }
+    const balanceInr = getUserWalletBalance(store, {
+      gmail: target.buyerGmail,
+      chatId: target.buyerChatId,
+      telegram: target.buyerTelegram,
+    });
+    res.json({ ok: true, balanceInr, recharge: target });
+  });
+
+  app.post('/api/startup/wallet/purchase', async (req, res) => {
+    const { buyerName, buyerGmail, buyerTelegram, itemId } = req.body as {
+      buyerName?: string;
+      buyerGmail?: string;
+      buyerTelegram?: string;
+      itemId?: string;
+    };
+    const store = readStore();
+    const cleanGmail = (buyerGmail || '').trim().toLowerCase();
+    const cleanTg = (buyerTelegram || '').trim();
+    if (!cleanGmail || !/^[a-z0-9._%+-]+@gmail\.com$/.test(cleanGmail)) {
+      res.status(400).json({ ok: false, error: 'Valid @gmail.com required for wallet purchase.' });
+      return;
+    }
+    const itemObj = getBackendCatalogItem(itemId);
+    const price = getLiveCatalogItemPrice(store, itemObj.id);
+    const currentBalance = getUserWalletBalance(store, { gmail: cleanGmail, telegram: cleanTg });
+    if (currentBalance < price) {
+      res.status(400).json({
+        ok: false,
+        error: `Wallet balance kam hai (₹${currentBalance}). Required ₹${price}. Pehle Wallet Recharge karein!`,
+        balanceInr: currentBalance,
+      });
+      return;
+    }
+
+    const newBalance = adjustUserWalletBalance(store, { gmail: cleanGmail, telegram: cleanTg }, -price);
+    const orderId = `WAL-${Math.floor(10000 + Math.random() * 89999)}`;
+    const nowLabel = new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+
+    const record: StartupPurchaseRecord = {
+      orderId,
+      buyerName: (buyerName || cleanGmail.split('@')[0]).trim(),
+      buyerGmail: cleanGmail,
+      buyerTelegram: cleanTg || '@buyer',
+      itemId: itemObj.id,
+      itemCategory: itemObj.category,
+      appFocus: itemObj.title,
+      utr: `WALLET-${Date.now().toString().slice(-6)}`,
+      amountInr: price,
+      status: 'verified',
+      verifiedBy: 'admin',
+      verificationNote: `Paid via BlackXera Wallet (Remaining balance ₹${newBalance}).`,
+      deliveredDirect: false,
+      createdAt: nowLabel,
+      timestamp: Date.now(),
+    };
+
+    const delivery = await dispatchTelegramForVerifiedOrder(store, record);
+    record.deliveredDirect = delivery.deliveredDirect;
+    record.claimDeepLink = delivery.claimDeepLink;
+    if (delivery.chatId) record.buyerChatId = delivery.chatId;
+
+    const existingOrders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    store.startupOrders = [record, ...existingOrders];
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      balanceInr: newBalance,
+      order: {
+        ...record,
+        deliveredKitText: buildDeliveredTextForOrder(store, record),
+      },
     });
   });
 
@@ -3988,7 +5092,19 @@ export function registerGatewayRoutes(app: Express): void {
       }
     }
 
+    const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
+    for (const rch of recharges) {
+      if (
+        rch.status === 'pending' &&
+        rch.utr === utrMatch &&
+        (detectedAmount === 0 || detectedAmount >= rch.amountInr)
+      ) {
+        await applyRechargeStatus(store, rch, 'verified', 'webhook');
+      }
+    }
+
     store.startupOrders = orders;
+    store.walletRecharges = recharges;
     writeStore(store);
 
     res.json({
@@ -4026,14 +5142,17 @@ export function registerGatewayRoutes(app: Express): void {
       joinedAt: u.joinedAt,
       lastLoginAt: u.lastLoginAt,
       createdTimestamp: u.createdTimestamp,
+      walletBalanceInr: getUserWalletBalance(store, { gmail: u.gmail, telegram: u.telegramId }),
     }));
     const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+    const walletRecharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
     const alerts = Array.isArray(store.paymentAlerts) ? store.paymentAlerts : [];
 
     res.json({
       ok: true,
       users,
       orders,
+      walletRecharges,
       paymentAlertsCount: alerts.length,
       paymentConfig: {
         imapEmail: store.settings.imapEmail || '',
@@ -4051,10 +5170,81 @@ export function registerGatewayRoutes(app: Express): void {
         knownChannels: Array.isArray(store.knownChannels) ? store.knownChannels : [],
         customDeliveryPayload: store.settings.customDeliveryPayload || '',
         upiId: store.settings.upiId || 'sihagchoudhary1@fam',
-        startupPriceInr: store.settings.startupPriceInr || 200,
+        startupPriceInr: getLiveCatalogItemPrice(store, 'bundle:all-in-one'),
         itemPrices: store.settings.itemPrices || {},
       },
     });
+  });
+
+  app.post('/api/startup/admin/recharge-status', async (req, res) => {
+    const { password, adminGmail, rechargeId, status } = req.body as {
+      password?: string;
+      adminGmail?: string;
+      rechargeId?: string;
+      status?: 'verified' | 'pending' | 'revoked';
+    };
+    if (!isOwnerAdminEmail(adminGmail)) {
+      res.status(403).json({ ok: false, error: 'Owner Gmail only.' });
+      return;
+    }
+    const store = readStore();
+    const expected = store.settings.masterPassword || 'admin123';
+    if (typeof password !== 'string' || password.trim() !== expected) {
+      res.status(401).json({ ok: false, error: 'Invalid admin password' });
+      return;
+    }
+    if (!rechargeId || (status !== 'verified' && status !== 'pending' && status !== 'revoked')) {
+      res.status(400).json({ ok: false, error: 'Invalid rechargeId or status' });
+      return;
+    }
+    const recharges = Array.isArray(store.walletRecharges) ? store.walletRecharges : [];
+    const target = recharges.find((r) => r.rechargeId === rechargeId);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Recharge request not found' });
+      return;
+    }
+    const balanceInr = await applyRechargeStatus(store, target, status, 'admin');
+    store.walletRecharges = recharges.map((r) => (r.rechargeId === target.rechargeId ? target : r));
+    writeStore(store);
+    res.json({ ok: true, balanceInr, walletRecharges: store.walletRecharges });
+  });
+
+  app.post('/api/startup/admin/add-wallet', (req, res) => {
+    const { password, adminGmail, target, amountInr } = req.body as {
+      password?: string;
+      adminGmail?: string;
+      target?: string;
+      amountInr?: number;
+    };
+    if (!isOwnerAdminEmail(adminGmail)) {
+      res.status(403).json({ ok: false, error: 'Owner Gmail only.' });
+      return;
+    }
+    const store = readStore();
+    const expected = store.settings.masterPassword || 'admin123';
+    if (typeof password !== 'string' || password.trim() !== expected) {
+      res.status(401).json({ ok: false, error: 'Invalid admin password' });
+      return;
+    }
+    const cleanTarget = (target || '').trim();
+    const amt = Math.round(Number(amountInr || 0));
+    if (!cleanTarget || !Number.isFinite(amt) || amt === 0) {
+      res.status(400).json({ ok: false, error: 'Valid buyer Gmail/@tg and non-zero amount required.' });
+      return;
+    }
+    const isMail = cleanTarget.includes('@') && cleanTarget.toLowerCase().endsWith('.com');
+    const isChat = /^-?\d+$/.test(cleanTarget);
+    const balanceInr = adjustUserWalletBalance(
+      store,
+      {
+        gmail: isMail ? cleanTarget.toLowerCase() : undefined,
+        chatId: isChat ? cleanTarget : undefined,
+        telegram: !isMail && !isChat ? cleanTarget : undefined,
+      },
+      amt
+    );
+    writeStore(store);
+    res.json({ ok: true, target: cleanTarget, balanceInr });
   });
 
   app.post('/api/startup/admin/catalog-config', (req, res) => {
@@ -4083,16 +5273,32 @@ export function registerGatewayRoutes(app: Express): void {
       return;
     }
 
+    if (typeof startupPriceInr === 'number' && (!Number.isFinite(startupPriceInr) || startupPriceInr < 200)) {
+      res.status(400).json({ ok: false, error: 'All-In-One Pack price minimum ₹200 hona chahiye.' });
+      return;
+    }
+    if (itemPrices && typeof itemPrices === 'object') {
+      for (const [k, v] of Object.entries(itemPrices)) {
+        if (typeof v === 'number' && (!Number.isFinite(v) || v < 200)) {
+          res.status(400).json({
+            ok: false,
+            error: `Item "${k}" ka price ₹200 se kam nahi rakh sakte (Minimum ₹200).`,
+          });
+          return;
+        }
+      }
+    }
+
     if (typeof upiId === 'string' && upiId.trim()) {
       store.settings.upiId = upiId.trim();
     }
-    if (typeof startupPriceInr === 'number' && Number.isFinite(startupPriceInr) && startupPriceInr >= 1) {
+    if (typeof startupPriceInr === 'number' && Number.isFinite(startupPriceInr) && startupPriceInr >= 200) {
       store.settings.startupPriceInr = Math.round(startupPriceInr);
     }
     if (itemPrices && typeof itemPrices === 'object') {
       const sanitized: Record<string, number> = { ...(store.settings.itemPrices || {}) };
       for (const [k, v] of Object.entries(itemPrices)) {
-        if (typeof v === 'number' && Number.isFinite(v) && v >= 1) {
+        if (typeof v === 'number' && Number.isFinite(v) && v >= 200) {
           sanitized[k] = Math.round(v);
         }
       }
@@ -4103,7 +5309,7 @@ export function registerGatewayRoutes(app: Express): void {
     res.json({
       ok: true,
       upiId: store.settings.upiId || 'sihagchoudhary1@fam',
-      startupPriceInr: store.settings.startupPriceInr || 200,
+      startupPriceInr: getLiveCatalogItemPrice(store, 'bundle:all-in-one'),
       itemPrices: store.settings.itemPrices || {},
     });
   });
@@ -4157,7 +5363,7 @@ export function registerGatewayRoutes(app: Express): void {
 
     const itemObj = getBackendCatalogItem(itemId);
     const resolvedPrice =
-      typeof amountInr === 'number' && Number.isFinite(amountInr) && amountInr >= 1
+      typeof amountInr === 'number' && Number.isFinite(amountInr) && amountInr >= 200
         ? Math.round(amountInr)
         : getLiveCatalogItemPrice(store, itemObj.id);
     const orderStatus: 'verified' | 'pending' = status === 'pending' ? 'pending' : 'verified';
@@ -4293,7 +5499,7 @@ export function registerGatewayRoutes(app: Express): void {
     if (typeof req.body?.upiId === 'string' && req.body.upiId.trim()) {
       store.settings.upiId = req.body.upiId.trim();
     }
-    if (typeof req.body?.startupPriceInr === 'number' && req.body.startupPriceInr > 0) {
+    if (typeof req.body?.startupPriceInr === 'number' && req.body.startupPriceInr >= 200) {
       store.settings.startupPriceInr = Math.round(req.body.startupPriceInr);
     }
 
@@ -4430,9 +5636,9 @@ export function registerGatewayRoutes(app: Express): void {
       buyerName: 'Test Client',
       buyerGmail: 'testclient@gmail.com',
       buyerTelegram: '@testclient',
-      appFocus: 'Complete 8-App Kit',
+      appFocus: 'All-In-One Pack + 6 Bots + Panels',
       utr: '123456789012',
-      amountInr: 200,
+      amountInr: getLiveCatalogItemPrice(store, 'bundle:all-in-one'),
       status: 'pending',
       deliveredDirect: false,
       createdAt: new Date().toLocaleString('en-IN'),
