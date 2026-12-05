@@ -356,7 +356,7 @@ export const TelegramBotHubPanel: React.FC<TelegramBotHubPanelProps> = ({
           {(activeView === 'panels' || activeView === 'smm_otp') && (
             <div className="space-y-2 pt-1">
               <div className="text-xs font-semibold text-emerald-400">
-                Verified Low-Deposit Panels (Lolzteam / LZT, HStock, DarkStore, SMM &amp; OTP)
+                Verified Wholesale Panels (HStock, DarkStore, SMM &amp; OTP)
               </div>
               <div className="space-y-1.5">
                 {panelItems.map((item) => {
@@ -573,7 +573,7 @@ export const TelegramBotHubPanel: React.FC<TelegramBotHubPanelProps> = ({
             onClick={() => handleSelectCommand('panels', '/panels')}
             className="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2.5 px-3 rounded-lg transition-colors"
           >
-            Buy &amp; Unlock Cheap Panels (Lolzteam / LZT / HStock / DarkStore)
+            Buy &amp; Unlock Wholesale Panels (HStock / DarkStore / SMM)
           </button>
 
           {/* Row 3: Full-width Dark Bar */}

@@ -128,9 +128,9 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
   {
     id: 'panel:lzt-market',
     category: 'panel',
-    title: 'Lolzteam (LZT.Market) + Escrow Setup',
+    title: 'Verified Telegram TData & Session P2P Market',
     shortTag: 'TG TData & Session · $1-$5 Top-Up · Escrow',
-    defaultPriceInr: 299,
+    defaultPriceInr: 349,
     description:
       'Duniya ka sabse popular P2P account market: cheap aged TG TData/.session, auto spamblock check aur escrow guarantee ke saath.',
     highlights: [
@@ -147,10 +147,10 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     id: 'panel:hstock',
     category: 'panel',
     title: 'HStock.org — $1 Low Deposit Panel',
-    shortTag: 'Sasta Lolzteam Alternative · $1 Min Deposit',
-    defaultPriceInr: 249,
+    shortTag: 'Automated Account Store · $1 Min Deposit',
+    defaultPriceInr: 299,
     description:
-      'Lolzteam jaisa hi automated marketplace jahan sirf $1-$2 minimum deposit me saste TG, IG, WA, Discord aur Gmail accounts milte hain.',
+      'Automated digital marketplace jahan sirf $1-$2 minimum deposit me saste TG, IG, WA, Discord aur Gmail accounts milte hain.',
     highlights: [
       'Low ~$1-$2 Crypto / Card deposit threshold',
       'Instant ZIP/JSON file download dashboard',
@@ -166,9 +166,9 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'DarkStore.su — $0.50 Min Deposit Shop',
     shortTag: 'Cheapest Bulk Autoregs · $0.25/Account',
-    defaultPriceInr: 249,
+    defaultPriceInr: 299,
     description:
-      'Lolzteam se bhi sasta automated digital store jahan $0.50 minimum deposit par $0.25-$0.60/pc bulk accounts start ho jaate hain.',
+      'Automated digital store jahan $0.50 minimum deposit par $0.25-$0.60/pc bulk accounts start ho jaate hain.',
     highlights: [
       'Sabse kam minimum top-up ($0.50-$1)',
       'Bulk TG / IG / Gmail / FB stock rates',
@@ -184,7 +184,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'DragonSIM + 5SIM / SMS-Activate OTP',
     shortTag: 'WhatsApp & TG OTP ₹8-₹35 · Auto-Refund API',
-    defaultPriceInr: 279,
+    defaultPriceInr: 349,
     description:
       'WhatsApp, Telegram, Instagram aur Gmail OTP numbers sell karne ke liye real wholesale SIM/OTP panels + Python API integration.',
     highlights: [
@@ -202,7 +202,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'AccsMarket + Multi-App Reseller Kit',
     shortTag: 'Aged YT / IG / FB / X / Gmail Wholesale',
-    defaultPriceInr: 249,
+    defaultPriceInr: 329,
     description:
       'All-in-one aged social & Gmail supplier directory jahan se saste rate me aged accounts kharidkar India me 2x-3x margin par sell karein.',
     highlights: [
@@ -220,7 +220,7 @@ export const PANEL_CATALOG_ITEMS: MarketplaceCatalogItem[] = [
     category: 'panel',
     title: 'Wholesale SMM Panels (JAP + Peakerr)',
     shortTag: 'Members/Followers ₹15-₹45/1K · Drip-Feed API',
-    defaultPriceInr: 219,
+    defaultPriceInr: 299,
     description:
       'Original mother SMM panels jahan ₹50-₹100 minimum top-up par 30D/60D Non-Drop Telegram members, IG followers & YT views milte hain.',
     highlights: [
