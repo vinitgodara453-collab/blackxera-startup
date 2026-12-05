@@ -852,11 +852,11 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
               <ul className="space-y-1.5 text-xs text-zinc-300">
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>Buyer sirf 1 baar Bot par <span className="font-mono text-zinc-100">/start</span> dabata hai aur Chat ID automatically order se link ho jaati hai.</span>
+                  <span>Buyer Bot par <span className="font-mono text-zinc-100">/start</span> dabakar seedha Bot ke andar hi <span className="text-emerald-400">6 BlackX Era bots</span> dekh sakta hai, QR scan karke ₹{price} pay &amp; UTR submit kar sakta hai.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>Payment approve hote hi Bot bina kisi manual click ke saare panel links + files client ke chat &amp; Saved Messages ke liye bhej deta hai.</span>
+                  <span>Payment approve hote hi Bot bina kisi manual click ke saare panel links + all 6 <span className="font-mono text-zinc-100">.py</span> files &amp; setup guide client ke DM me bhej deta hai.</span>
                 </li>
               </ul>
             </div>
@@ -1070,7 +1070,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                 BlackX Era — 6 Ready Bot Code Files
               </h2>
               <p className="text-sm text-zinc-400 mt-1 max-w-3xl">
-                Alag-alag selling business ke liye 6 ready `.py` bot files (TG Account Selling, WhatsApp OTP, Voting Contest, SMM Reseller, VIP Channel Access, Saved Messages Deliverer). Payment approve hote hi Bot saari files seedha aapke Telegram DM me bhej deta hai aur yahan se bhi download khul jata hai.
+                Alag-alag selling business ke liye 6 ready `.py` bot files (TG Account Selling, WhatsApp OTP, Voting Contest, SMM Reseller, VIP Channel Access, Saved Messages Deliverer). Buyer Bot ke <span className="font-mono text-emerald-400">/start</span> menu se seedha Bot me hi buy, QR pay &amp; download kar sakte hain — approve hote hi sabhi `.py` files aur Termux/PC use guide turant Bot DM aur yahan unlock ho jaate hain.
               </p>
             </div>
 

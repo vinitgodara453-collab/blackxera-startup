@@ -245,6 +245,8 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
                 ''
               ).trim(),
               customDeliveryPayload: data.paymentConfig.customDeliveryPayload || customDeliveryPayload,
+              upiId: form.upiId.trim(),
+              startupPriceInr: form.startupPriceInr,
             }),
           })
             .then((r) => r.json())
@@ -972,6 +974,8 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                               ownerChatId: ownerChatId.trim(),
                               broadcastChannels: channelsInput.trim(),
                               customDeliveryPayload,
+                              upiId: form.upiId.trim(),
+                              startupPriceInr: form.startupPriceInr,
                             }),
                           });
                           const d = (await r.json()) as {
