@@ -4,9 +4,11 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Code2,
   Copy,
   Download,
   ExternalLink,
+  Eye,
   HelpCircle,
   Layers,
   Lock,
@@ -31,6 +33,10 @@ import {
   buildCompleteStartupTelegramText,
   isOwnerAdminGmail,
 } from './data/startupPanelsCatalog';
+import {
+  STARTUP_BOT_SCRIPTS_CATALOG,
+  buildAllBotCodesBundleText,
+} from './data/startupBotCodesCatalog';
 import {
   StartupCheckoutModal,
   StartupOrderReceipt,
@@ -58,9 +64,13 @@ function readStorage<T>(key: string, fallback: T): T {
 }
 
 export function App() {
-  const [ownerConfig, setOwnerConfig] = useState<StartupOwnerConfig>(() =>
-    readStorage(STORAGE_OWNER, DEFAULT_STARTUP_OWNER)
-  );
+  const [ownerConfig, setOwnerConfig] = useState<StartupOwnerConfig>(() => {
+    const saved = readStorage(STORAGE_OWNER, DEFAULT_STARTUP_OWNER);
+    if (saved.botUsername === 'BlackXeraDeliveryBot') {
+      return { ...saved, botUsername: '' };
+    }
+    return saved;
+  });
   const [orders, setOrders] = useState<StartupOrderReceipt[]>(() =>
     readStorage(STORAGE_ORDERS, [])
   );
@@ -75,6 +85,7 @@ export function App() {
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [openBotScriptId, setOpenBotScriptId] = useState<string | null>(null);
 
   // Per-app live margin calculator overrides
   const activeApp =
@@ -1047,6 +1058,162 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           </div>
         </section>
 
+        {/* SECTION 3B: BLACKX ERA 6 BOT CODE FILES (.PY) */}
+        <section id="bot-codes" className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-800/80 pb-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+                <Code2 className="w-3.5 h-3.5" />
+                <span>Ready-To-Run Python Bot Files · BlackX Era Series</span>
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-zinc-100 mt-1">
+                BlackX Era — 6 Ready Bot Code Files
+              </h2>
+              <p className="text-sm text-zinc-400 mt-1 max-w-3xl">
+                Alag-alag selling business ke liye 6 ready `.py` bot files (TG Account Selling, WhatsApp OTP, Voting Contest, SMM Reseller, VIP Channel Access, Saved Messages Deliverer). Payment approve hote hi Bot saari files seedha aapke Telegram DM me bhej deta hai aur yahan se bhi download khul jata hai.
+              </p>
+            </div>
+
+            {(unlocked || isOwnerAdmin) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const bundleTxt = buildAllBotCodesBundleText(
+                    ownerConfig.brandName,
+                    ownerConfig.ownerHandle
+                  );
+                  const blob = new Blob([bundleTxt], { type: 'text/plain' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'BlackX_Era_All_6_Bots_Bundle.txt';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-4 rounded-xl whitespace-nowrap shrink-0 self-start"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download All 6 BlackX Era Bots (.txt Bundle)</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {STARTUP_BOT_SCRIPTS_CATALOG.map((b) => {
+              const canAccess = unlocked || isOwnerAdmin;
+              const expanded = openBotScriptId === b.id;
+              return (
+                <div
+                  key={b.id}
+                  className="bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-5 flex flex-col justify-between space-y-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-mono text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 rounded-lg truncate">
+                        {b.filename}
+                      </span>
+                      {!canAccess && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 shrink-0">
+                          <Lock className="w-3 h-3" />
+                          <span>Locked</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <h3 className="font-display text-base font-bold text-zinc-100">
+                        {b.title}
+                      </h3>
+                      <div className="text-[11px] text-emerald-400/90 mt-0.5 font-medium">
+                        {b.shortTag}
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      {b.description}
+                    </p>
+
+                    <div className="bg-black border border-zinc-800/80 rounded-xl px-3 py-2 font-mono text-[11px] text-zinc-300">
+                      {b.requirements}
+                    </div>
+
+                    <ul className="space-y-1.5 text-xs text-zinc-300">
+                      {b.highlights.map((hl) => (
+                        <li key={hl} className="flex items-start gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                          <span>{hl}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="space-y-3 pt-2 border-t border-zinc-800/80">
+                    {!canAccess ? (
+                      <button
+                        type="button"
+                        onClick={openCheckoutWithGmailCheck}
+                        className="w-full inline-flex items-center justify-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 font-semibold text-xs py-2.5 px-4 rounded-xl transition-colors"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Unlock All 6 Files · ₹{price}</span>
+                      </button>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenBotScriptId(expanded ? null : b.id)
+                            }
+                            className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs font-medium px-3 py-1.5 rounded-lg"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>{expanded ? 'Hide Code' : 'Preview Code'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copySnippet(`bot-${b.id}`, b.code)}
+                            className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs px-3 py-1.5 rounded-lg"
+                          >
+                            {copiedId === `bot-${b.id}` ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>{copiedId === `bot-${b.id}` ? 'Copied' : 'Copy'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const blob = new Blob([b.code], { type: 'text/x-python' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = b.filename;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            }}
+                            className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs px-3 py-1.5 rounded-lg"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download .py</span>
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <pre className="bg-black border border-zinc-800 rounded-xl p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-64 leading-relaxed">
+                            {b.code}
+                          </pre>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
         {/* SECTION 4: CLEAR BEGINNER FAQ (REAL ANSWERS) */}
         <section aria-label="Common Beginner Questions" className="space-y-5">
           <div className="flex items-center gap-2.5 border-b border-zinc-800/80 pb-4">
@@ -1152,6 +1319,11 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
         botUsername={ownerConfig.botUsername}
         pendingCheckoutAfterLogin={pendingCheckoutAfterLogin}
         onAuthSuccess={handleGmailAuthSuccess}
+        onOpenAdmin={() => {
+          setPendingCheckoutAfterLogin(false);
+          setAuthModalOpen(false);
+          setOwnerOpen(true);
+        }}
         onLogout={() => {
           setCurrentUser(null);
           setOwnerOpen(false);

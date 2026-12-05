@@ -76,6 +76,14 @@ interface TelegramVaultItemRecord {
   addedAt: number;
 }
 
+interface KnownChannelRecord {
+  chatId: string;
+  title: string;
+  username?: string;
+  status: string;
+  updatedAt: number;
+}
+
 interface StartupPurchaseRecord {
   orderId: string;
   buyerName: string;
@@ -100,6 +108,7 @@ interface HubStore {
   pendingDeliveries?: PendingTelegramDelivery[];
   telegramSubscribers?: TelegramSubscriberRecord[];
   telegramVaultItems?: TelegramVaultItemRecord[];
+  knownChannels?: KnownChannelRecord[];
   startupUsers?: StartupAccountRecord[];
   startupOrders?: StartupPurchaseRecord[];
   paymentAlerts?: PaymentAlertRecord[];
@@ -119,6 +128,7 @@ interface HubStore {
     telegramDefaultMsgIds?: string;
     telegramBotWebhookUrl?: string;
     ownerChatId?: string;
+    broadcastChannels?: string;
     customDeliveryPayload?: string;
   };
 }
@@ -129,6 +139,7 @@ const DEFAULT_STORE: HubStore = {
   pendingDeliveries: [],
   telegramSubscribers: [],
   telegramVaultItems: [],
+  knownChannels: [],
   startupUsers: [],
   startupOrders: [],
   paymentAlerts: [],
@@ -143,11 +154,12 @@ const DEFAULT_STORE: HubStore = {
     imapAppPassword: process.env.IMAP_APP_PASSWORD || '',
     webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || 'bx-pay-2026',
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
-    telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME || 'BlackXeraDeliveryBot',
+    telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME || '',
     telegramVaultChatId: process.env.TELEGRAM_VAULT_CHAT_ID || '-100',
     telegramDefaultMsgIds: process.env.TELEGRAM_DEFAULT_MSG_IDS || '2,3,4',
     telegramBotWebhookUrl: '',
     ownerChatId: process.env.OWNER_CHAT_ID || '',
+    broadcastChannels: process.env.TELEGRAM_BROADCAST_CHANNELS || '',
     customDeliveryPayload: '',
   },
 };
@@ -156,7 +168,16 @@ function readStore(): HubStore {
   try {
     if (fs.existsSync(STORE_PATH)) {
       const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-      return JSON.parse(raw) as HubStore;
+      const parsed = JSON.parse(raw) as HubStore;
+      return {
+        ...structuredClone(DEFAULT_STORE),
+        ...parsed,
+        settings: {
+          ...structuredClone(DEFAULT_STORE.settings),
+          ...(parsed.settings || {}),
+        },
+        knownChannels: Array.isArray(parsed.knownChannels) ? parsed.knownChannels : [],
+      };
     }
   } catch {
     // ignore corrupted store
@@ -299,15 +320,18 @@ function buildTelegramFullKitText(store: HubStore, order: StartupPurchaseRecord)
       `  Link 2: https://sms-activate.io (API stubs handler_api.php)`,
       `  Basic Use: Select India (+91) / Indo (+62) -> Pick App -> Paste Number -> Copy OTP -> Immediately turn ON 2-Step PIN.`,
       ``,
-      `- Telegram Account Panel & Safety Tools (TData / Session+JSON):`,
-      `  Spam Check Bot: https://t.me/SpamBot (Must say "Good news, no limits")`,
-      `  API ID/Hash Portal: https://my.telegram.org (For Telethon/Pyrogram bots)`,
-      `  Bot Creator: https://t.me/BotFather (Create your store delivery bot)`,
-      `  Basic Use: Paste TData in Telegram Portable OR load .session+.json in Termux -> Check Settings > Devices -> Terminate old sessions -> Change 2FA password.`,
+      `- Telegram Account Panels (Lolzteam / LZT Style Cheap TData & Session+JSON Markets):`,
+      `  1) LZT Market (Lolzteam P2P Escrow): https://lzt.market (Saste bulk accounts + escrow; low $1-$5 crypto top-up)`,
+      `  2) HStock Automated Market: https://hstock.org (Low ~$2-$5 deposit, instant TData/Session + SpamCheck)`,
+      `  3) DarkStore Shop: https://darkstore.store (Cheap $0.25-$0.60 fresh autoregs, small crypto minimum deposit)`,
+      `  4) DragonSIM Bulk Store: https://dragonsim.net (TData + Session+JSON bundled, auto bulk discount)`,
+      `  5) AccsMarket Global: https://accsmarket.com (Aged accounts & mixed GEOs, ~$5 min balance)`,
+      `  Safety Tools: https://t.me/SpamBot (Must say "Good news, no limits") | https://my.telegram.org | https://t.me/BotFather`,
+      `  Basic Use: Har panel me pehle $1-$5 (₹100-₹450) crypto test deposit karein -> "No Spamblock" filter lagayein -> TData/Session lete hi Settings > Devices clean karke 2FA lagayein.`,
       ``,
       `2) FAKE PANEL SE BACHNE KE 3 GOLDEN RULES:`,
-      `- Kabhi bhi bina live dashboard/API wale Telegram DM seller ko ₹500–₹2000 advance mat dein.`,
-      `- Har naye panel me pehle sirf ₹50–₹100 deposit karke 100 members test karein.`,
+      `- Kabhi bhi bina live dashboard/escrow wale unknown Telegram DM seller ko advance mat dein.`,
+      `- Har naye panel me pehle sirf ₹50–₹200 test deposit karke 1 account / 100 members check karein.`,
       `- "No Refill" ₹10 wale bot members avoid karein; hamesha "Non-Drop + Refill" select karein.`,
       ``,
       `3) HAR APP KA SELLING BASIC GUIDE:`,
@@ -316,9 +340,13 @@ function buildTelegramFullKitText(store: HubStore, order: StartupPurchaseRecord)
       `- WhatsApp: Dual-App + Fresh Country OTP + 2FA PIN + 48h warm-up before Status Catalog.`,
       `- YouTube / FB / X / Discord / Gmail: Aged Gmail + 16-digit App Password for FamPay/Bank alerts.`,
       ``,
-      `4) SAVED MESSAGES AUTO-DELIVERY SETUP (TERMUX / PC):`,
-      `- Apne selling ZIPs/PDFs Telegram Saved Messages ("me") me save karein.`,
-      `- Website par Admin Panel (owner Gmail se) me IMAP/Bot set karke saved_delivery.py run karein.`,
+      `4) BLACKX ERA — 6 READY PYTHON BOT FILES (NECHE BHEJE GAYE HAIN):`,
+      `- blackxera_tg_account_selling_bot.py (TG TData/Session Selling Bot)`,
+      `- blackxera_whatsapp_otp_selling_bot.py (WhatsApp & App OTP Bot)`,
+      `- blackxera_voting_contest_bot.py (Force-Join Channel Voting Bot)`,
+      `- blackxera_smm_reseller_bot.py (SMM API v2 Reseller Bot)`,
+      `- blackxera_vip_channel_access_bot.py (Single-Use Paid Channel Bot)`,
+      `- blackxera_saved_messages_deliverer_bot.py (Saved Messages Auto-Forwarder)`,
       ``,
       `Official Owner Support: ${store.settings.ownerHandle || '@DEVELOPERxEra'}`,
     ].join('\n')
@@ -370,6 +398,491 @@ async function sendTelegramLongText(
     }
   }
   return anySent;
+}
+
+const BLACKXERA_DELIVERABLE_PY_SCRIPTS: {
+  filename: string;
+  caption: string;
+  code: string;
+}[] = [
+  {
+    filename: 'blackxera_tg_account_selling_bot.py',
+    caption: 'BlackX Era — TG Account Selling Bot (pip install pyTelegramBotAPI)',
+    code: `# BlackX Era — TG Account Selling Bot (TData / Session + JSON)
+# Install: pip install pyTelegramBotAPI
+import os, glob, shutil, sqlite3, telebot
+from telebot import types
+
+BOT_TOKEN = "YOUR_BOT_TOKEN"
+OWNER_ID = 123456789
+UPI_ID = "sihagchoudhary1@fam"
+PRICE_INR = 120
+STOCK_DIR, SOLD_DIR = "tg_stock", "tg_sold"
+os.makedirs(STOCK_DIR, exist_ok=True); os.makedirs(SOLD_DIR, exist_ok=True)
+bot = telebot.TeleBot(BOT_TOKEN)
+db = sqlite3.connect("blackxera_tg_shop.db", check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS orders (order_id TEXT PRIMARY KEY, user_id INT, utr TEXT UNIQUE, status TEXT)")
+db.commit()
+
+def get_stock(): return sorted(glob.glob(os.path.join(STOCK_DIR, "*.zip")))
+
+@bot.message_handler(commands=["start"])
+def start_cmd(m):
+    kb = types.InlineKeyboardMarkup()
+    kb.add(types.InlineKeyboardButton(f"Buy TG Account (₹{PRICE_INR}) · Stock: {len(get_stock())}", callback_data="buy_tg"))
+    bot.send_message(m.chat.id, f"BlackX Era — Aged TG Accounts\\nStock: {len(get_stock())} | Price: ₹{PRICE_INR}", reply_markup=kb)
+
+@bot.message_handler(content_types=["document"])
+def save_zip(m):
+    if m.from_user.id != OWNER_ID: return
+    fn = m.document.file_name or f"tg_{m.message_id}.zip"
+    if not fn.lower().endswith(".zip"): return
+    raw = bot.download_file(bot.get_file(m.document.file_id).file_path)
+    open(os.path.join(STOCK_DIR, fn), "wb").write(raw)
+    bot.reply_to(m, f"Added {fn} (Stock: {len(get_stock())})")
+
+@bot.callback_query_handler(func=lambda c: c.data == "buy_tg")
+def ask_pay(c):
+    if not get_stock(): return bot.answer_callback_query(c.id, "Stock empty!", show_alert=True)
+    bot.send_message(c.message.chat.id, f"Pay ₹{PRICE_INR} to {UPI_ID} & send 12-digit UTR:")
+
+@bot.message_handler(func=lambda m: m.text and m.text.strip().isdigit() and len(m.text.strip()) == 12)
+def sub_utr(m):
+    utr, oid = m.text.strip(), f"BXTG-{m.message_id}"
+    try:
+        db.execute("INSERT INTO orders VALUES (?, ?, ?, 'pending')", (oid, m.from_user.id, utr)); db.commit()
+    except sqlite3.IntegrityError:
+        return bot.reply_to(m, "Duplicate UTR.")
+    kb = types.InlineKeyboardMarkup()
+    kb.add(types.InlineKeyboardButton("Approve", callback_data=f"app:{oid}"), types.InlineKeyboardButton("Reject", callback_data=f"rej:{oid}"))
+    bot.send_message(OWNER_ID, f"New Order {oid}\\nUser: {m.from_user.id}\\nUTR: {utr}", reply_markup=kb)
+    bot.reply_to(m, "UTR submitted! Waiting Owner approval.")
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith(("app:", "rej:")))
+def dec(c):
+    if c.from_user.id != OWNER_ID: return
+    act, oid = c.data.split(":", 1)
+    row = db.execute("SELECT user_id, utr FROM orders WHERE order_id=?", (oid,)).fetchone()
+    if not row: return
+    uid, utr = row
+    if act == "rej":
+        db.execute("UPDATE orders SET status='rejected' WHERE order_id=?", (oid,)); db.commit()
+        return bot.send_message(uid, f"Order {oid} rejected (UTR {utr}).")
+    files = get_stock()
+    if not files: return bot.answer_callback_query(c.id, "Stock empty!", show_alert=True)
+    with open(files[0], "rb") as f: bot.send_document(uid, f, caption=f"Approved {oid}! Change 2FA immediately.")
+    shutil.move(files[0], os.path.join(SOLD_DIR, os.path.basename(files[0])))
+    db.execute("UPDATE orders SET status='verified' WHERE order_id=?", (oid,)); db.commit()
+
+bot.infinity_polling()
+`,
+  },
+  {
+    filename: 'blackxera_whatsapp_otp_selling_bot.py',
+    caption: 'BlackX Era — WhatsApp OTP Selling Bot (pip install pyTelegramBotAPI requests)',
+    code: `# BlackX Era — WhatsApp & All-App OTP Selling Bot
+# Install: pip install pyTelegramBotAPI requests
+import time, threading, requests, sqlite3, telebot
+from telebot import types
+
+BOT_TOKEN = "YOUR_BOT_TOKEN"
+OWNER_ID = 123456789
+OTP_API_KEY = "YOUR_SMS_ACTIVATE_API_KEY"
+OTP_API_BASE = "https://api.sms-activate.io/stubs/handler_api.php"
+SERVICES = {"wa": ("WhatsApp (+91)", 22, 45), "tg": ("Telegram", 22, 55), "ig": ("Instagram", 22, 25), "go": ("Gmail", 22, 30)}
+
+bot = telebot.TeleBot(BOT_TOKEN)
+db = sqlite3.connect("blackxera_otp.db", check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS w (uid INT PRIMARY KEY, bal INT DEFAULT 0)"); db.commit()
+
+def bal(u):
+    r = db.execute("SELECT bal FROM w WHERE uid=?", (u,)).fetchone()
+    if not r: db.execute("INSERT INTO w VALUES (?, 0)", (u,)); db.commit(); return 0
+    return r[0]
+
+def add_bal(u, a):
+    db.execute("UPDATE w SET bal=? WHERE uid=?", (bal(u) + a, u)); db.commit()
+
+@bot.message_handler(commands=["start"])
+def start(m):
+    kb = types.InlineKeyboardMarkup()
+    for k, (n, _, p) in SERVICES.items(): kb.add(types.InlineKeyboardButton(f"{n} - ₹{p}", callback_data=f"num:{k}"))
+    bot.send_message(m.chat.id, f"BlackX Era OTP Store | Balance: ₹{bal(m.from_user.id)}", reply_markup=kb)
+
+@bot.message_handler(commands=["addbal"])
+def ab(m):
+    if m.from_user.id == OWNER_ID:
+        _, u, a = m.text.split(); add_bal(int(u), int(a)); bot.reply_to(m, f"Added ₹{a} to {u}")
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("num:"))
+def bn(c):
+    s = c.data.split(":")[1]; lbl, cty, pr = SERVICES[s]; u = c.from_user.id
+    if bal(u) < pr: return bot.answer_callback_query(c.id, "Low balance!", show_alert=True)
+    r = requests.get(OTP_API_BASE, params={"api_key": OTP_API_KEY, "action": "getNumber", "service": s, "country": cty}, timeout=12).text
+    if not r.startswith("ACCESS_NUMBER:"): return bot.answer_callback_query(c.id, r, show_alert=True)
+    _, aid, ph = r.split(":"); add_bal(u, -pr)
+    msg = bot.send_message(c.message.chat.id, f"{lbl}\\nNumber: +{ph}\\nWaiting OTP...")
+    def poll():
+        for _ in range(36):
+            time.sleep(5)
+            st = requests.get(OTP_API_BASE, params={"api_key": OTP_API_KEY, "action": "getStatus", "id": aid}, timeout=10).text
+            if st.startswith("STATUS_OK:"):
+                return bot.edit_message_text(f"+{ph}\\nOTP: {st.split(':',1)[1]}", c.message.chat.id, msg.message_id)
+        requests.get(OTP_API_BASE, params={"api_key": OTP_API_KEY, "action": "setStatus", "status": 8, "id": aid}, timeout=10)
+        add_bal(u, pr); bot.edit_message_text(f"Timeout refunded ₹{pr}", c.message.chat.id, msg.message_id)
+    threading.Thread(target=poll, daemon=True).start()
+
+bot.infinity_polling()
+`,
+  },
+  {
+    filename: 'blackxera_voting_contest_bot.py',
+    caption: 'BlackX Era — Voting & Giveaway Bot (pip install pyTelegramBotAPI)',
+    code: `# BlackX Era — Channel Growth Voting & Contest Bot
+# Install: pip install pyTelegramBotAPI
+import sqlite3, telebot
+from telebot import types
+
+BOT_TOKEN = "YOUR_BOT_TOKEN"
+REQUIRED_CHANNEL = "@YOUR_CHANNEL"
+bot = telebot.TeleBot(BOT_TOKEN)
+db = sqlite3.connect("blackxera_votes.db", check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS c (uid INT PRIMARY KEY, name TEXT, votes INT DEFAULT 0)")
+db.execute("CREATE TABLE IF NOT EXISTS v (voter INT PRIMARY KEY, target INT)"); db.commit()
+
+def joined(u):
+    try: return bot.get_chat_member(REQUIRED_CHANNEL, u).status in ("member", "administrator", "creator")
+    except: return False
+
+@bot.message_handler(commands=["start"])
+def st(m):
+    arg = m.text.replace("/start", "").strip()
+    if arg.startswith("v_"):
+        cid = int(arg[2:]); r = db.execute("SELECT name, votes FROM c WHERE uid=?", (cid,)).fetchone()
+        if r:
+            kb = types.InlineKeyboardMarkup(); kb.add(types.InlineKeyboardButton(f"Vote ({r[1]})", callback_data=f"vote:{cid}"))
+            return bot.send_message(m.chat.id, f"Vote for {r[0]} (Join {REQUIRED_CHANNEL})", reply_markup=kb)
+    kb = types.InlineKeyboardMarkup(); kb.add(types.InlineKeyboardButton("Participate", callback_data="join"))
+    bot.send_message(m.chat.id, f"BlackX Era Voting Contest ({REQUIRED_CHANNEL})", reply_markup=kb)
+
+@bot.callback_query_handler(func=lambda c: c.data == "join")
+def jc(c):
+    if not joined(c.from_user.id): return bot.answer_callback_query(c.id, f"Join {REQUIRED_CHANNEL} first!", show_alert=True)
+    db.execute("INSERT OR IGNORE INTO c VALUES (?, ?, 0)", (c.from_user.id, c.from_user.first_name or "User")); db.commit()
+    bot.send_message(c.message.chat.id, f"Your Vote Link: https://t.me/{bot.get_me().username}?start=v_{c.from_user.id}")
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("vote:"))
+def cv(c):
+    if not joined(c.from_user.id): return bot.answer_callback_query(c.id, f"Join {REQUIRED_CHANNEL} first!", show_alert=True)
+    if db.execute("SELECT 1 FROM v WHERE voter=?", (c.from_user.id,)).fetchone():
+        return bot.answer_callback_query(c.id, "Already voted!", show_alert=True)
+    cid = int(c.data.split(":")[1])
+    db.execute("INSERT INTO v VALUES (?, ?)", (c.from_user.id, cid))
+    db.execute("UPDATE c SET votes=votes+1 WHERE uid=?", (cid,)); db.commit()
+    nv = db.execute("SELECT votes FROM c WHERE uid=?", (cid,)).fetchone()[0]
+    kb = types.InlineKeyboardMarkup(); kb.add(types.InlineKeyboardButton(f"Vote ({nv})", callback_data=f"vote:{cid}"))
+    bot.edit_message_reply_markup(c.message.chat.id, c.message.message_id, reply_markup=kb)
+
+bot.infinity_polling()
+`,
+  },
+  {
+    filename: 'blackxera_smm_reseller_bot.py',
+    caption: 'BlackX Era — SMM Reseller Bot (pip install pyTelegramBotAPI requests)',
+    code: `# BlackX Era — SMM Reseller Bot
+# Install: pip install pyTelegramBotAPI requests
+import requests, sqlite3, telebot
+from telebot import types
+
+BOT_TOKEN = "YOUR_BOT_TOKEN"
+OWNER_ID = 123456789
+SMM_API_URL = "https://justanotherpanel.com/api/v2"
+SMM_API_KEY = "YOUR_PANEL_API_KEY"
+CATALOG = {"tg": ("TG Members (1K)", 1042, 1000, 90), "ig": ("IG Followers (1K)", 2110, 1000, 75)}
+
+bot = telebot.TeleBot(BOT_TOKEN)
+db = sqlite3.connect("blackxera_smm.db", check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS u (uid INT PRIMARY KEY, bal INT DEFAULT 0)"); db.commit()
+pending = {}
+
+def bal(u):
+    r = db.execute("SELECT bal FROM u WHERE uid=?", (u,)).fetchone()
+    if not r: db.execute("INSERT INTO u VALUES (?, 0)", (u,)); db.commit(); return 0
+    return r[0]
+
+@bot.message_handler(commands=["start"])
+def s(m):
+    kb = types.InlineKeyboardMarkup()
+    for k, (t, _, _, p) in CATALOG.items(): kb.add(types.InlineKeyboardButton(f"{t} - ₹{p}", callback_data=f"o:{k}"))
+    bot.send_message(m.chat.id, f"BlackX Era SMM Bot | Wallet: ₹{bal(m.from_user.id)}", reply_markup=kb)
+
+@bot.message_handler(commands=["addbal"])
+def ab(m):
+    if m.from_user.id == OWNER_ID:
+        _, u, a = m.text.split(); db.execute("UPDATE u SET bal=? WHERE uid=?", (bal(int(u)) + int(a), int(u))); db.commit()
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("o:"))
+def ask(c):
+    k = c.data.split(":")[1]; t, _, _, p = CATALOG[k]
+    if bal(c.from_user.id) < p: return bot.answer_callback_query(c.id, "Low balance!", show_alert=True)
+    pending[c.from_user.id] = k; bot.send_message(c.message.chat.id, f"Send link for {t}:")
+
+@bot.message_handler(func=lambda m: m.from_user.id in pending)
+def place(m):
+    k = pending.pop(m.from_user.id); _, sid, q, p = CATALOG[k]
+    res = requests.post(SMM_API_URL, data={"key": SMM_API_KEY, "action": "add", "service": sid, "link": m.text.strip(), "quantity": q}, timeout=15).json()
+    if res.get("order"):
+        db.execute("UPDATE u SET bal=? WHERE uid=?", (bal(m.from_user.id) - p, m.from_user.id)); db.commit()
+        bot.reply_to(m, f"Order ID: {res['order']}")
+    else: bot.reply_to(m, f"Error: {res.get('error')}")
+
+bot.infinity_polling()
+`,
+  },
+  {
+    filename: 'blackxera_vip_channel_access_bot.py',
+    caption: 'BlackX Era — VIP Channel Access Bot (pip install pyTelegramBotAPI)',
+    code: `# BlackX Era — VIP Private Channel Single-Use Access Bot
+# Install: pip install pyTelegramBotAPI
+import telebot
+from telebot import types
+
+BOT_TOKEN = "YOUR_BOT_TOKEN"
+OWNER_ID = 123456789
+VIP_CHANNEL_ID = -1001234567890
+UPI_ID = "sihagchoudhary1@fam"
+bot = telebot.TeleBot(BOT_TOKEN)
+
+@bot.message_handler(commands=["start"])
+def w(m): bot.send_message(m.chat.id, f"BlackX Era VIP Access (₹200)\\nPay to {UPI_ID} & send 12-digit UTR:")
+
+@bot.message_handler(func=lambda m: m.text and m.text.strip().isdigit() and len(m.text.strip()) == 12)
+def u(m):
+    kb = types.InlineKeyboardMarkup()
+    kb.add(types.InlineKeyboardButton("Approve 1-Time Link", callback_data=f"vip:{m.from_user.id}"))
+    bot.send_message(OWNER_ID, f"VIP Request {m.from_user.id} | UTR: {m.text.strip()}", reply_markup=kb)
+    bot.reply_to(m, "Sent to Owner for approval.")
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("vip:"))
+def g(c):
+    if c.from_user.id != OWNER_ID: return
+    uid = int(c.data.split(":")[1])
+    inv = bot.create_chat_invite_link(VIP_CHANNEL_ID, member_limit=1, name=f"BlackXEra_{uid}")
+    bot.send_message(uid, f"Approved! Single-Use VIP Link: {inv.invite_link}")
+    bot.edit_message_text("Sent 1-time invite!", c.message.chat.id, c.message.message_id)
+
+bot.infinity_polling()
+`,
+  },
+  {
+    filename: 'blackxera_saved_messages_deliverer_bot.py',
+    caption: 'BlackX Era — Saved Messages Deliverer Bot (pip install telethon requests)',
+    code: `# BlackX Era — Saved Messages Deliverer Bot
+# Install: pip install telethon requests
+import time, requests
+from telethon.sync import TelegramClient
+
+API_ID = 12345678
+API_HASH = "YOUR_API_HASH"
+STORE_URL = "https://blackxera-startup.vercel.app"
+
+with TelegramClient("blackxera_owner_saved", API_ID, API_HASH) as client:
+    while True:
+        try:
+            for o in requests.get(f"{STORE_URL}/api/telegram/pending-orders", timeout=10).json().get("orders", []):
+                buyer = o.get("buyerTarget")
+                ids = [int(x) for x in o.get("messageIds", []) if str(x).isdigit()]
+                if buyer and ids:
+                    client.forward_messages(buyer, ids, "me")
+                    requests.post(f"{STORE_URL}/api/telegram/ack-order", json={"orderId": o["orderId"]}, timeout=10)
+        except Exception as e:
+            print("Error:", e)
+        time.sleep(5)
+`,
+  },
+];
+
+async function sendTelegramBotScriptFiles(token: string, chatId: string): Promise<void> {
+  if (!token || !chatId) return;
+  await Promise.all(
+    BLACKXERA_DELIVERABLE_PY_SCRIPTS.map(async (item) => {
+      try {
+        const form = new FormData();
+        form.set('chat_id', chatId);
+        form.set('caption', item.caption);
+        form.set('document', new Blob([item.code], { type: 'text/x-python' }), item.filename);
+        await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+          method: 'POST',
+          body: form,
+        }).catch(() => undefined);
+      } catch {
+        // ignore single file failure
+      }
+    })
+  );
+}
+
+function getWebhookCfgSecretKey(): Buffer {
+  const rawSecret =
+    process.env.WEBHOOK_CFG_SECRET ||
+    process.env.ADMIN_PASSWORD ||
+    'blackxera-stateless-webhook-v1-2026';
+  return crypto.createHash('sha256').update(rawSecret).digest();
+}
+
+function encryptWebhookCfg(payload: { t: string; u?: string; o?: string }): string {
+  const key = getWebhookCfgSecretKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, enc]).toString('base64url');
+}
+
+function decryptWebhookCfg(raw: string): { t: string; u?: string; o?: string } | null {
+  try {
+    if (!raw) return null;
+    const buf = Buffer.from(raw.trim(), 'base64url');
+    if (buf.length < 30) return null;
+    const iv = buf.subarray(0, 12);
+    const tag = buf.subarray(12, 28);
+    const data = buf.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getWebhookCfgSecretKey(), iv);
+    decipher.setAuthTag(tag);
+    const dec = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(dec) as { t?: string; u?: string; o?: string };
+    if (!parsed || typeof parsed.t !== 'string' || !parsed.t.includes(':')) return null;
+    return { t: parsed.t.trim(), u: parsed.u?.trim(), o: parsed.o?.trim() };
+  } catch {
+    return null;
+  }
+}
+
+function normalizeChannelTarget(raw: string): string {
+  let clean = raw.trim();
+  if (!clean) return '';
+  clean = clean.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '').replace(/\/+$/, '');
+  if (!clean) return '';
+  if (/^-100\d+$/.test(clean) || /^-\d+$/.test(clean)) return clean;
+  if (clean.startsWith('+') || clean.toLowerCase().startsWith('joinchat/')) return '';
+  clean = clean.split('?')[0].split('/')[0];
+  if (!clean) return '';
+  return clean.startsWith('@') ? clean : `@${clean}`;
+}
+
+function parseChannelsList(raw: string): string[] {
+  const tokens = raw
+    .split(/[\n,;]+|\s+/)
+    .map((s) => normalizeChannelTarget(s))
+    .filter(Boolean);
+  return Array.from(new Set(tokens));
+}
+
+function upsertKnownChannel(store: HubStore, entry: KnownChannelRecord): void {
+  const list = Array.isArray(store.knownChannels) ? store.knownChannels : [];
+  store.knownChannels = [
+    entry,
+    ...list.filter((c) => c.chatId !== entry.chatId),
+  ].slice(0, 100);
+}
+
+async function broadcastWebsiteToChannels(
+  store: HubStore,
+  options: {
+    websiteUrl: string;
+    customMessage?: string;
+    explicitChannels?: string[];
+  }
+): Promise<{
+  totalAttempted: number;
+  sentCount: number;
+  results: { channel: string; ok: boolean; error?: string; messageId?: number }[];
+}> {
+  const token = (
+    store.settings.telegramBotToken ||
+    process.env.TELEGRAM_BOT_TOKEN ||
+    ''
+  ).trim();
+  if (!token || !token.includes(':')) {
+    return { totalAttempted: 0, sentCount: 0, results: [] };
+  }
+
+  const savedChannels = parseChannelsList(
+    store.settings.broadcastChannels || process.env.TELEGRAM_BROADCAST_CHANNELS || ''
+  );
+  const autoChannels = (Array.isArray(store.knownChannels) ? store.knownChannels : [])
+    .filter((c) => c.status !== 'left' && c.status !== 'kicked')
+    .map((c) => c.chatId);
+  const targets = Array.from(
+    new Set([
+      ...(options.explicitChannels || []).map((c) => normalizeChannelTarget(c)).filter(Boolean),
+      ...savedChannels,
+      ...autoChannels,
+    ])
+  );
+
+  const siteUrl = options.websiteUrl.trim() || 'https://blackxera-startup.vercel.app';
+  const defaultPromo = [
+    `🚀 ${store.settings.brandName || 'BlackXera Startup'} — Live Portal`,
+    ``,
+    `Only ₹200 me apna complete digital selling startup start karein:`,
+    `- Wholesale Real & Cheap Panels (SMM, OTP, Lolzteam-style LZT/HStock/DarkStore TG Accounts)`,
+    `- All 6 BlackX Era Ready Python Bots (.py Files Included)`,
+    `- Payment Approve hote hi Bot directly DM me saari files & links bhej deta hai`,
+    ``,
+    `Open Website: ${siteUrl}`,
+    `Support: ${store.settings.ownerHandle || '@DEVELOPERxEra'}`,
+  ].join('\n');
+
+  const textBody = (options.customMessage || '').trim() || defaultPromo;
+  const results: { channel: string; ok: boolean; error?: string; messageId?: number }[] = [];
+
+  for (const target of targets) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: target,
+          text: textBody,
+          disable_web_page_preview: false,
+          reply_markup: {
+            inline_keyboard: [
+              [
+                {
+                  text: '🚀 Open BlackXera Startup (₹200 Kit)',
+                  url: siteUrl,
+                },
+              ],
+            ],
+          },
+        }),
+      });
+      const data = (await r.json()) as {
+        ok?: boolean;
+        description?: string;
+        result?: { message_id?: number };
+      };
+      results.push({
+        channel: target,
+        ok: Boolean(data.ok),
+        error: data.ok ? undefined : data.description || 'Failed to post (make sure Bot is Admin)',
+        messageId: data.result?.message_id,
+      });
+    } catch (err) {
+      results.push({
+        channel: target,
+        ok: false,
+        error: err instanceof Error ? err.message : 'Request failed',
+      });
+    }
+  }
+
+  return {
+    totalAttempted: targets.length,
+    sentCount: results.filter((x) => x.ok).length,
+    results,
+  };
 }
 
 function resolveBuyerTelegramChatId(
@@ -474,7 +987,8 @@ async function notifyOwnerPendingPaymentInTelegram(
 async function registerTelegramWebhookForToken(
   token: string,
   reqHostHeader?: string,
-  forwardedProto?: string
+  forwardedProto?: string,
+  meta?: { botUsername?: string; ownerChatId?: string }
 ): Promise<{ ok: boolean; webhookUrl?: string; error?: string }> {
   if (!token || !token.includes(':')) {
     return { ok: false, error: 'Missing valid bot token' };
@@ -487,14 +1001,22 @@ async function registerTelegramWebhookForToken(
     };
   }
   const proto = (forwardedProto || 'https').split(',')[0].trim() || 'https';
-  const webhookUrl = `${proto}://${host}/api/telegram/bot-webhook`;
+  const encCfg = encryptWebhookCfg({
+    t: token.trim(),
+    u: meta?.botUsername?.replace(/^@/, '').trim() || undefined,
+    o: meta?.ownerChatId?.trim() || undefined,
+  });
+  const baseUrl = `${proto}://${host}/api/telegram/bot-webhook`;
+  const webhookUrl =
+    baseUrl.length + encCfg.length + 5 <= 250 ? `${baseUrl}?cfg=${encCfg}` : baseUrl;
+
   try {
     const whRes = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         url: webhookUrl,
-        allowed_updates: ['message', 'channel_post', 'callback_query'],
+        allowed_updates: ['message', 'channel_post', 'callback_query', 'my_chat_member'],
         drop_pending_updates: false,
       }),
     });
@@ -502,11 +1024,11 @@ async function registerTelegramWebhookForToken(
     if (!whData.ok) {
       return { ok: false, webhookUrl, error: whData.description || 'setWebhook rejected' };
     }
-    return { ok: true, webhookUrl };
+    return { ok: true, webhookUrl: baseUrl };
   } catch (err) {
     return {
       ok: false,
-      webhookUrl,
+      webhookUrl: baseUrl,
       error: err instanceof Error ? err.message : 'Telegram setWebhook failed',
     };
   }
@@ -532,7 +1054,7 @@ async function dispatchTelegramForVerifiedOrder(
     botOverrides?.botUsername ||
     store.settings.telegramBotUsername ||
     process.env.TELEGRAM_BOT_USERNAME ||
-    'BlackXeraDeliveryBot'
+    ''
   )
     .replace(/^@/, '')
     .trim();
@@ -577,6 +1099,7 @@ async function dispatchTelegramForVerifiedOrder(
     const sentText = await sendTelegramLongText(cleanToken, resolvedChatId, fullKitText);
     if (sentText) {
       deliveredDirect = true;
+      await sendTelegramBotScriptFiles(cleanToken, resolvedChatId);
       if (cleanVault && cleanVault !== '-100') {
         for (const msgId of parsedIds) {
           await fetch(`https://api.telegram.org/bot${cleanToken}/copyMessage`, {
@@ -847,14 +1370,18 @@ app.post('/api/telegram/verify-bot', async (req, res) => {
       }
     }
 
-    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
-    const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
-    const wh = await registerTelegramWebhookForToken(token, hostHeader, protoHeader);
-
     const store = readStore();
     store.settings.telegramBotToken = token;
     if (meData.result.username) store.settings.telegramBotUsername = meData.result.username;
     if (cleanVault) store.settings.telegramVaultChatId = cleanVault;
+
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
+    const wh = await registerTelegramWebhookForToken(token, hostHeader, protoHeader, {
+      botUsername: store.settings.telegramBotUsername,
+      ownerChatId: store.settings.ownerChatId,
+    });
+
     if (wh.ok && wh.webhookUrl) store.settings.telegramBotWebhookUrl = wh.webhookUrl;
     writeStore(store);
 
@@ -892,9 +1419,13 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
     };
     channel_post?: {
       message_id: number;
-      chat: { id: number; title?: string };
+      chat: { id: number; title?: string; username?: string };
       caption?: string;
       text?: string;
+    };
+    my_chat_member?: {
+      chat: { id: number; title?: string; username?: string; type?: string };
+      new_chat_member?: { status?: string };
     };
     callback_query?: {
       id: string;
@@ -909,6 +1440,18 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
   };
 
   const store = readStore();
+  const cfgParam = typeof req.query.cfg === 'string' ? req.query.cfg : '';
+  const decryptedCfg = decryptWebhookCfg(cfgParam);
+  if (decryptedCfg) {
+    if (!store.settings.telegramBotToken) store.settings.telegramBotToken = decryptedCfg.t;
+    if (decryptedCfg.u && !store.settings.telegramBotUsername) {
+      store.settings.telegramBotUsername = decryptedCfg.u;
+    }
+    if (decryptedCfg.o && !store.settings.ownerChatId) {
+      store.settings.ownerChatId = decryptedCfg.o;
+    }
+  }
+
   const token = (
     store.settings.telegramBotToken ||
     process.env.TELEGRAM_BOT_TOKEN ||
@@ -932,6 +1475,33 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
     if (ownerUserClean && cleanU && cleanU === ownerUserClean) return true;
     return false;
   };
+
+  // Auto-detect whenever Bot is added as Admin/Member to any Owner Channel
+  if (update.my_chat_member?.chat) {
+    const ch = update.my_chat_member.chat;
+    const status = (update.my_chat_member.new_chat_member?.status || '').toLowerCase();
+    if (ch.type === 'channel' || ch.type === 'supergroup') {
+      const chId = String(ch.id);
+      upsertKnownChannel(store, {
+        chatId: chId,
+        title: ch.title || ch.username || chId,
+        username: ch.username ? `@${ch.username.replace(/^@/, '')}` : undefined,
+        status: status || 'member',
+        updatedAt: Date.now(),
+      });
+      writeStore(store);
+      const oChat = resolveOwnerTelegramChatId(store);
+      if (oChat && (status === 'administrator' || status === 'member')) {
+        await sendTelegramLongText(
+          token,
+          oChat,
+          `Channel Auto-Connected: "${ch.title || chId}" (${ch.username ? '@' + ch.username : chId})\nStatus: ${status}\n\nAb Admin Panel -> Post to Channels ya /postchannels se is channel me 1-click website post hogi.`
+        );
+      }
+    }
+    res.json({ ok: true });
+    return;
+  }
 
   // 1) Handle Owner Inline Button Approvals (✅ Approve / ❌ Reject) directly inside Telegram
   if (update.callback_query) {
@@ -1020,8 +1590,8 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
             text:
               nextStatus === 'verified'
                 ? deliveryRes.deliveredDirect
-                  ? 'Approved! Client ko full kit bhej diya gaya.'
-                  : 'Approved! Client /start dabate hi bot full kit bhej dega.'
+                  ? 'Approved! Client ko full kit + 6 .py bots bhej diye gaye.'
+                  : 'Approved! Client /start dabate hi bot full kit + .py bots bhej dega.'
                 : 'Order rejected.',
           }),
         }).catch(() => undefined);
@@ -1030,7 +1600,7 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
           const statusSummary =
             nextStatus === 'verified'
               ? deliveryRes.deliveredDirect
-                ? `✅ APPROVED & SENT TO CLIENT (${orderObj.buyerTelegram})!\nSaare panel links, basic guides aur files client ke Bot DM me bhej diye gaye hain.`
+                ? `✅ APPROVED & SENT TO CLIENT (${orderObj.buyerTelegram})!\nSaare panel links, basic guides aur 6 BlackX Era .py files client ke Bot DM me bhej diye gaye hain.`
                 : `✅ APPROVED (${orderObj.buyerTelegram})!\nClient ne abhi Bot start nahi kiya tha — website par kit unlock ho gayi hai aur client Bot par /start dabate hi sab turant chala jayega.`
               : `❌ REJECTED (${orderObj.orderId}) — Payment not confirmed.`;
           await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
@@ -1051,6 +1621,15 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
 
   if (update.channel_post) {
     const postChatId = String(update.channel_post.chat.id);
+    upsertKnownChannel(store, {
+      chatId: postChatId,
+      title: update.channel_post.chat.title || update.channel_post.chat.username || postChatId,
+      username: update.channel_post.chat.username
+        ? `@${update.channel_post.chat.username.replace(/^@/, '')}`
+        : undefined,
+      status: 'administrator',
+      updatedAt: Date.now(),
+    });
     const configuredVault = (store.settings.telegramVaultChatId || '').trim();
     if (configuredVault && configuredVault !== '-100' && postChatId === configuredVault) {
       const items = Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems : [];
@@ -1064,9 +1643,9 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
             addedAt: Date.now(),
           },
         ].slice(-50);
-        writeStore(store);
       }
     }
+    writeStore(store);
     res.json({ ok: true });
     return;
   }
@@ -1112,6 +1691,72 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
       return;
     }
 
+    if (text.toLowerCase().startsWith('/addchannel')) {
+      const argText = text.replace(/^\/addchannel\s*/i, '').trim();
+      const incoming = parseChannelsList(argText);
+      if (incoming.length === 0) {
+        await sendTelegramLongText(
+          token,
+          chatId,
+          'Usage: /addchannel @channel1 @channel2 -1001234567890\nNote: Bot ko un channels me Admin banayein taaki /postchannels se website 1 click me post ho sake.'
+        );
+        res.json({ ok: true });
+        return;
+      }
+      const merged = Array.from(
+        new Set([...parseChannelsList(store.settings.broadcastChannels || ''), ...incoming])
+      );
+      store.settings.broadcastChannels = merged.join('\n');
+      writeStore(store);
+      await sendTelegramLongText(
+        token,
+        chatId,
+        `Channels Saved (${merged.length}):\n${merged.join('\n')}\n\nAb /postchannels bhejein ya Website Admin Panel -> Post to Channels dabayein!`
+      );
+      res.json({ ok: true });
+      return;
+    }
+
+    if (
+      text.toLowerCase().startsWith('/postchannels') ||
+      text.toLowerCase().startsWith('/postwebsite')
+    ) {
+      const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || 'blackxera-startup.vercel.app').split(',')[0].trim();
+      const protoHeader = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+      const defaultSiteUrl =
+        hostHeader && !hostHeader.includes('localhost')
+          ? `${protoHeader}://${hostHeader}`
+          : 'https://blackxera-startup.vercel.app';
+      const extraArg = text.replace(/^\/(?:postchannels|postwebsite)\s*/i, '').trim();
+      const urlMatch = extraArg.match(/https?:\/\/\S+/i)?.[0];
+      const websiteUrl = urlMatch || defaultSiteUrl;
+      const customMessage = urlMatch ? extraArg.replace(urlMatch, '').trim() : extraArg;
+
+      const out = await broadcastWebsiteToChannels(store, {
+        websiteUrl,
+        customMessage: customMessage || undefined,
+      });
+      writeStore(store);
+      if (out.totalAttempted === 0) {
+        await sendTelegramLongText(
+          token,
+          chatId,
+          'Abhi koi channel connected nahi hai. Pehle Bot ko apne channels me Admin banayein ya /addchannel @channel1 @channel2 bhejein.'
+        );
+      } else {
+        const lines = out.results.map(
+          (r) => `${r.ok ? '✅' : '❌'} ${r.channel}${r.error ? ` (${r.error})` : ''}`
+        );
+        await sendTelegramLongText(
+          token,
+          chatId,
+          `Channel Broadcast Complete: ${out.sentCount}/${out.totalAttempted} sent.\n\n${lines.join('\n')}`
+        );
+      }
+      res.json({ ok: true });
+      return;
+    }
+
     if (
       text.toLowerCase().startsWith('/vault') ||
       text.toLowerCase().startsWith('/owner') ||
@@ -1119,13 +1764,15 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
     ) {
       const items = Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems : [];
       const orders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
+      const knownChCount = Array.isArray(store.knownChannels) ? store.knownChannels.length : 0;
+      const savedChCount = parseChannelsList(store.settings.broadcastChannels || '').length;
       const verifiedCount = orders.filter((o) => o.status === 'verified').length;
       const pendingOrders = orders.filter((o) => o.status === 'pending');
       writeStore(store);
       await sendTelegramLongText(
         token,
         chatId,
-        `Owner Bot Connected (Chat ID: ${chatId})!\n- Vault Files Saved: ${items.length}\n- Pending Approvals: ${pendingOrders.length}\n- Verified Buyers: ${verifiedCount}\n\nJab bhi koi buyer payment karega, aapko yahin Approve/Reject buttons milenge. Files add karne ke liye koi bhi PDF/ZIP/Message seedha is Bot ko forward karein (commands: /pending, /vault, /clearvault).`
+        `Owner Bot Connected (Chat ID: ${chatId})!\n- Vault Files Saved: ${items.length}\n- Connected Channels: ${knownChCount + savedChCount}\n- Pending Approvals: ${pendingOrders.length}\n- Verified Buyers: ${verifiedCount}\n\nCommands:\n/pending — Pending approvals\n/addchannel @ch1 @ch2 — Save channels\n/postchannels — Post website to all channels\n/vault · /clearvault — Manage extra vault files\n\nKoi bhi PDF/ZIP/Message seedha Bot ko forward karenge to wo verified buyers ko auto-send hoga.`
       );
       res.json({ ok: true });
       return;
@@ -1160,7 +1807,7 @@ app.post('/api/telegram/bot-webhook', async (req, res) => {
       await sendTelegramLongText(
         token,
         chatId,
-        `Added to Website Bot Vault! Total files/items saved: ${store.telegramVaultItems.length}.\nJaise hi aap kisi payment ko Approve karenge, website bot yeh sab + full panel links turant client ko bhej dega (no hosting needed).`
+        `Added to Website Bot Vault! Total files/items saved: ${store.telegramVaultItems.length}.\nJaise hi aap kisi payment ko Approve karenge, website bot yeh sab + full panel links + 6 BlackX Era .py files turant client ko bhej dega.`
       );
       res.json({ ok: true });
       return;
@@ -1536,7 +2183,10 @@ app.post('/api/startup/auth', async (req, res) => {
   if (activeToken && activeToken.includes(':') && !store.settings.telegramBotWebhookUrl) {
     const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
     const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
-    const wh = await registerTelegramWebhookForToken(activeToken, hostHeader, protoHeader);
+    const wh = await registerTelegramWebhookForToken(activeToken, hostHeader, protoHeader, {
+      botUsername: store.settings.telegramBotUsername,
+      ownerChatId: store.settings.ownerChatId,
+    });
     if (wh.ok && wh.webhookUrl) {
       store.settings.telegramBotWebhookUrl = wh.webhookUrl;
     }
@@ -1597,25 +2247,58 @@ app.post('/api/startup/auth', async (req, res) => {
     return;
   }
 
-  if (!existing) {
-    res.status(404).json({
-      ok: false,
-      error: 'Is Gmail se koi account nahi mila. Pehle Create Account karein.',
-    });
-    return;
-  }
+  let userAccount = existing;
 
-  if (existing.passwordHash !== hash) {
+  // Serverless cold-start recovery so Owner & returning buyers don't hit 404 after /tmp resets
+  if (!userAccount) {
+    if (isOwnerAdminEmail(cleanGmail)) {
+      const expectedAdminPass = store.settings.masterPassword || 'admin123';
+      if (cleanPass !== expectedAdminPass) {
+        res.status(401).json({
+          ok: false,
+          error: 'Owner Gmail Sign In ke liye Admin password daalein (default: admin123).',
+        });
+        return;
+      }
+      userAccount = {
+        id: `usr-owner-${Date.now()}`,
+        name: cleanName || 'Owner Admin',
+        gmail: cleanGmail,
+        telegramId: cleanTg || store.settings.ownerHandle || '@DEVELOPERxEra',
+        passwordHash: hash,
+        joinedAt: nowLabel,
+        lastLoginAt: nowLabel,
+        createdTimestamp: Date.now(),
+      };
+      store.startupUsers = [userAccount, ...users];
+    } else {
+      userAccount = {
+        id: `usr-${Date.now()}`,
+        name: cleanName || cleanGmail.split('@')[0],
+        gmail: cleanGmail,
+        telegramId: cleanTg,
+        passwordHash: hash,
+        joinedAt: nowLabel,
+        lastLoginAt: nowLabel,
+        createdTimestamp: Date.now(),
+      };
+      store.startupUsers = [userAccount, ...users];
+    }
+  } else if (userAccount.passwordHash !== hash) {
     res.status(401).json({ ok: false, error: 'Galat password hai.' });
     return;
+  } else {
+    userAccount.lastLoginAt = nowLabel;
+    if (cleanTg) userAccount.telegramId = cleanTg;
+    store.startupUsers = users.map((u) => (u.id === userAccount!.id ? userAccount! : u));
   }
 
-  existing.lastLoginAt = nowLabel;
-  if (cleanTg) existing.telegramId = cleanTg;
-  if (isOwnerAdminEmail(cleanGmail) && /^-?\d+$/.test(existing.telegramId || cleanTg)) {
-    store.settings.ownerChatId = (existing.telegramId || cleanTg).trim();
+  if (
+    isOwnerAdminEmail(cleanGmail) &&
+    /^-?\d+$/.test((userAccount.telegramId || cleanTg || '').trim())
+  ) {
+    store.settings.ownerChatId = (userAccount.telegramId || cleanTg).trim();
   }
-  store.startupUsers = users.map((u) => (u.id === existing.id ? existing : u));
   writeStore(store);
 
   const allOrders = Array.isArray(store.startupOrders) ? store.startupOrders : [];
@@ -1626,20 +2309,20 @@ app.post('/api/startup/auth', async (req, res) => {
       deliveredKitText:
         o.status === 'verified' ? buildTelegramFullKitText(store, o) : undefined,
     }));
-  const { botUsername, botStartLink } = buildBotInfoForUser(existing.id);
+  const { botUsername, botStartLink } = buildBotInfoForUser(userAccount.id);
 
   res.json({
     ok: true,
     botUsername,
     botStartLink,
     user: {
-      id: existing.id,
-      name: existing.name,
-      gmail: existing.gmail,
-      telegramId: existing.telegramId,
-      joinedAt: existing.joinedAt,
-      lastLoginAt: existing.lastLoginAt,
-      isAdmin: isOwnerAdminEmail(existing.gmail),
+      id: userAccount.id,
+      name: userAccount.name,
+      gmail: userAccount.gmail,
+      telegramId: userAccount.telegramId,
+      joinedAt: userAccount.joinedAt,
+      lastLoginAt: userAccount.lastLoginAt,
+      isAdmin: isOwnerAdminEmail(userAccount.gmail),
     },
     orders: userOrders,
   });
@@ -2052,6 +2735,9 @@ app.post('/api/startup/admin/ledger', (req, res) => {
       telegramBotWebhookUrl: store.settings.telegramBotWebhookUrl || '',
       ownerChatId: resolveOwnerTelegramChatId(store) || '',
       vaultFilesCount: Array.isArray(store.telegramVaultItems) ? store.telegramVaultItems.length : 0,
+      broadcastChannels:
+        store.settings.broadcastChannels || process.env.TELEGRAM_BROADCAST_CHANNELS || '',
+      knownChannels: Array.isArray(store.knownChannels) ? store.knownChannels : [],
       customDeliveryPayload: store.settings.customDeliveryPayload || '',
     },
   });
@@ -2069,6 +2755,7 @@ app.post('/api/startup/admin/payment-config', async (req, res) => {
     telegramVaultChatId,
     telegramDefaultMsgIds,
     ownerChatId,
+    broadcastChannels,
     customDeliveryPayload,
   } = req.body as {
     password?: string;
@@ -2081,6 +2768,7 @@ app.post('/api/startup/admin/payment-config', async (req, res) => {
     telegramVaultChatId?: string;
     telegramDefaultMsgIds?: string;
     ownerChatId?: string;
+    broadcastChannels?: string;
     customDeliveryPayload?: string;
   };
 
@@ -2120,6 +2808,9 @@ app.post('/api/startup/admin/payment-config', async (req, res) => {
   if (typeof ownerChatId === 'string') {
     store.settings.ownerChatId = ownerChatId.trim();
   }
+  if (typeof broadcastChannels === 'string') {
+    store.settings.broadcastChannels = broadcastChannels.trim();
+  }
   if (typeof customDeliveryPayload === 'string') {
     store.settings.customDeliveryPayload = customDeliveryPayload.trim();
   }
@@ -2129,14 +2820,6 @@ app.post('/api/startup/admin/payment-config', async (req, res) => {
   let webhookError = '';
   const activeToken = (store.settings.telegramBotToken || '').trim();
   if (activeToken && activeToken.includes(':')) {
-    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
-    const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
-    const wh = await registerTelegramWebhookForToken(activeToken, hostHeader, protoHeader);
-    webhookConnected = wh.ok;
-    if (wh.webhookUrl) webhookUrl = wh.webhookUrl;
-    if (wh.ok && wh.webhookUrl) store.settings.telegramBotWebhookUrl = wh.webhookUrl;
-    if (wh.error) webhookError = wh.error;
-
     if (!store.settings.telegramBotUsername) {
       const me = await fetch(`https://api.telegram.org/bot${activeToken}/getMe`)
         .then((r) => r.json())
@@ -2145,6 +2828,17 @@ app.post('/api/startup/admin/payment-config', async (req, res) => {
         store.settings.telegramBotUsername = me.result.username;
       }
     }
+
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
+    const wh = await registerTelegramWebhookForToken(activeToken, hostHeader, protoHeader, {
+      botUsername: store.settings.telegramBotUsername,
+      ownerChatId: store.settings.ownerChatId,
+    });
+    webhookConnected = wh.ok;
+    if (wh.webhookUrl) webhookUrl = wh.webhookUrl;
+    if (wh.ok && wh.webhookUrl) store.settings.telegramBotWebhookUrl = wh.webhookUrl;
+    if (wh.error) webhookError = wh.error;
   }
 
   writeStore(store);
@@ -2155,6 +2849,81 @@ app.post('/api/startup/admin/payment-config', async (req, res) => {
     webhookError: webhookError || undefined,
     botUsername: store.settings.telegramBotUsername || '',
     ownerChatId: resolveOwnerTelegramChatId(store) || '',
+    broadcastChannels: store.settings.broadcastChannels || '',
+    knownChannels: Array.isArray(store.knownChannels) ? store.knownChannels : [],
+  });
+});
+
+app.post('/api/startup/admin/broadcast-channels', async (req, res) => {
+  const {
+    password,
+    adminGmail,
+    channels,
+    websiteUrl,
+    customMessage,
+    botToken,
+  } = req.body as {
+    password?: string;
+    adminGmail?: string;
+    channels?: string;
+    websiteUrl?: string;
+    customMessage?: string;
+    botToken?: string;
+  };
+
+  if (!isOwnerAdminEmail(adminGmail)) {
+    res.status(403).json({ ok: false, error: 'Owner Gmail only.' });
+    return;
+  }
+  const store = readStore();
+  const expected = store.settings.masterPassword || 'admin123';
+  if (typeof password !== 'string' || password.trim() !== expected) {
+    res.status(401).json({ ok: false, error: 'Invalid admin password' });
+    return;
+  }
+
+  if (typeof botToken === 'string' && botToken.trim() && !store.settings.telegramBotToken) {
+    store.settings.telegramBotToken = botToken.trim();
+  }
+  if (typeof channels === 'string') {
+    store.settings.broadcastChannels = channels.trim();
+  }
+
+  const activeToken = (
+    store.settings.telegramBotToken ||
+    process.env.TELEGRAM_BOT_TOKEN ||
+    ''
+  ).trim();
+  if (!activeToken || !activeToken.includes(':')) {
+    writeStore(store);
+    res.status(400).json({
+      ok: false,
+      error: 'Pehle Admin -> UPI & Saved Msg Setup me apna @BotFather Bot Token save karein.',
+    });
+    return;
+  }
+
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+  const protoHeader = String(req.headers['x-forwarded-proto'] || 'https');
+  const resolvedSiteUrl =
+    (websiteUrl || '').trim() ||
+    (hostHeader && !hostHeader.includes('localhost')
+      ? `${protoHeader.split(',')[0].trim()}://${hostHeader.split(',')[0].trim()}`
+      : 'https://blackxera-startup.vercel.app');
+
+  const explicitChannels = typeof channels === 'string' ? parseChannelsList(channels) : [];
+  const broadcastResult = await broadcastWebsiteToChannels(store, {
+    websiteUrl: resolvedSiteUrl,
+    customMessage,
+    explicitChannels,
+  });
+  writeStore(store);
+
+  res.json({
+    ok: true,
+    ...broadcastResult,
+    broadcastChannels: store.settings.broadcastChannels || '',
+    knownChannels: Array.isArray(store.knownChannels) ? store.knownChannels : [],
   });
 });
 

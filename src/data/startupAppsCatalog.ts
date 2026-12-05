@@ -36,6 +36,7 @@ export interface StartupOwnerConfig {
   botUsername: string;
   vaultChatId: string;
   defaultMessageIds: string;
+  broadcastChannels?: string;
   deliveryMode: 'bot_vault' | 'saved_messages_userbot';
 }
 
@@ -48,9 +49,10 @@ export const DEFAULT_STARTUP_OWNER: StartupOwnerConfig = {
   supportTelegram: 'https://t.me/DEVELOPERxEra',
   channelTelegram: 'https://t.me/DEVELOPERxEra',
   botToken: '',
-  botUsername: 'BlackXeraDeliveryBot',
+  botUsername: '',
   vaultChatId: '-100',
   defaultMessageIds: '2,3,4',
+  broadcastChannels: '',
   deliveryMode: 'bot_vault',
 };
 
@@ -111,9 +113,9 @@ export const STARTUP_APPS_CATALOG: StartupAppPlaybook[] = [
           'Account kholte hi Settings > Devices me check karein ki sirf aapka device login hai, aur purana 2FA badalkar apna naya recovery password lagayein.',
       },
       {
-        title: '3. Proxy & Warm-up Rule',
+        title: '3. Low-Deposit LZT-Style Markets & Warm-up',
         detail:
-          'Ek hi mobile/IP par 15–20 fresh accounts na chalayein. Har 2–3 accounts par alag clean proxy ya airplane-mode IP rotation use karein.',
+          'Lolzteam (LZT) jaisi same P2P escrow & automated TData shops ke saare cheap direct links ($1–$5 low top-up) aur BlackX Era TG Selling Bot file payment approve hote hi aapko mil jati hai. Har 2–3 accounts par alag proxy ya airplane-mode IP rotation rakhein.',
       },
     ],
     sampleApiPayload: `POST https://your-smm-panel.com/api/v2

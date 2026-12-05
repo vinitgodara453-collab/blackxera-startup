@@ -50,6 +50,7 @@ interface GmailAuthModalProps {
   ) => void;
   onLogout: () => void;
   onProceedToCheckout?: () => void;
+  onOpenAdmin?: () => void;
   onClose: () => void;
 }
 
@@ -61,6 +62,7 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
   onAuthSuccess,
   onLogout,
   onProceedToCheckout,
+  onOpenAdmin,
   onClose,
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>('register');
@@ -195,7 +197,7 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
               </div>
             </div>
 
-            {activeBotLink && (
+            {activeBotLink ? (
               <div className="bg-emerald-500/10 border border-emerald-500/35 rounded-xl p-4 space-y-2.5">
                 <div className="text-xs font-semibold text-emerald-400">
                   Telegram Bot Web Login Se Link Karein
@@ -212,6 +214,45 @@ export const GmailAuthModal: React.FC<GmailAuthModalProps> = ({
                   <Send className="w-3.5 h-3.5" />
                   <span>Activate @{activeBotUsername} on Telegram</span>
                   <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            ) : currentUser.isAdmin && onOpenAdmin ? (
+              <div className="bg-amber-500/10 border border-amber-500/35 rounded-xl p-4 space-y-2.5">
+                <div className="text-xs font-semibold text-amber-300">
+                  Telegram Bot Abhi Website Se Connect Nahi Hai
+                </div>
+                <p className="text-[11px] text-zinc-300 leading-relaxed">
+                  Admin Panel → UPI &amp; Saved Msg Setup me apna @BotFather Bot Token paste karke &quot;Save &amp; Connect Bot&quot; dabayein taaki buyers direct Bot on kar sakein.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJustLoggedInBot(null);
+                    onOpenAdmin();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold text-xs py-2.5 px-4 rounded-xl transition-colors"
+                >
+                  <span>Open Admin Panel &amp; Connect Bot</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-4 space-y-2">
+                <div className="text-xs font-semibold text-zinc-200">
+                  Direct Owner Telegram Verification
+                </div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  ₹200 payment submit karne ke baad aapko website par instant download aur official owner support milega.
+                </p>
+                <a
+                  href="https://t.me/DEVELOPERxEra"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:underline"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>DM Owner @DEVELOPERxEra on Telegram</span>
+                  <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
             )}

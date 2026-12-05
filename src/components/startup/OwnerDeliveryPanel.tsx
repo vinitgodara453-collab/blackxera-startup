@@ -13,6 +13,8 @@ import {
   Users,
   ShoppingBag,
   Settings,
+  Megaphone,
+  Globe,
 } from 'lucide-react';
 import {
   isOwnerAdminGmail,
@@ -30,7 +32,7 @@ interface OwnerDeliveryPanelProps {
   onClose: () => void;
 }
 
-type AdminTab = 'ledger' | 'users' | 'delivery';
+type AdminTab = 'ledger' | 'users' | 'delivery' | 'channels';
 
 export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   isOpen,
@@ -73,6 +75,22 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   const [testTarget, setTestTarget] = useState('');
   const [testResult, setTestResult] = useState<string | null>(null);
   const [copiedPy, setCopiedPy] = useState(false);
+
+  const [channelsInput, setChannelsInput] = useState(ownerConfig.broadcastChannels || '');
+  const [knownChannels, setKnownChannels] = useState<
+    Array<{ chatId: string; title: string; username?: string; status: string }>
+  >([]);
+  const [websiteUrlInput, setWebsiteUrlInput] = useState(() =>
+    typeof window !== 'undefined' ? window.location.origin : 'https://blackxera-startup.vercel.app'
+  );
+  const [promoMessageText, setPromoMessageText] = useState('');
+  const [broadcasting, setBroadcasting] = useState(false);
+  const [broadcastError, setBroadcastError] = useState('');
+  const [broadcastSummary, setBroadcastSummary] = useState('');
+  const [broadcastResults, setBroadcastResults] = useState<
+    Array<{ channel: string; ok: boolean; error?: string }>
+  >([]);
+  const [copiedEnvSnippet, setCopiedEnvSnippet] = useState(false);
 
   // Merge server ledger with local device orders as a fallback if serverless /tmp resets
   const combinedOrders = useMemo(() => {
@@ -175,6 +193,8 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
           ownerChatId?: string;
           vaultFilesCount?: number;
           customDeliveryPayload?: string;
+          broadcastChannels?: string;
+          knownChannels?: Array<{ chatId: string; title: string; username?: string; status: string }>;
         };
       };
       if (!res.ok || !data.ok) {
@@ -199,6 +219,46 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
         setOwnerChatId(data.paymentConfig.ownerChatId || '');
         setVaultFilesCount(Number(data.paymentConfig.vaultFilesCount || 0));
         setCustomDeliveryPayload(data.paymentConfig.customDeliveryPayload || '');
+        if (data.paymentConfig.broadcastChannels) {
+          setChannelsInput(data.paymentConfig.broadcastChannels);
+        }
+        if (Array.isArray(data.paymentConfig.knownChannels)) {
+          setKnownChannels(data.paymentConfig.knownChannels);
+        }
+
+        // Auto-rehydrate Bot connection silently if serverless cold start wiped /tmp store
+        if (!data.paymentConfig.hasBotToken && form.botToken.trim().includes(':')) {
+          fetch('/api/startup/admin/payment-config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              password: adminPin,
+              adminGmail: currentUserGmail,
+              telegramBotToken: form.botToken.trim(),
+              telegramBotUsername: form.botUsername.trim(),
+              telegramVaultChatId: form.vaultChatId.trim(),
+              telegramDefaultMsgIds: form.defaultMessageIds.trim(),
+              ownerChatId: (data.paymentConfig.ownerChatId || ownerChatId || '').trim(),
+              broadcastChannels: (
+                data.paymentConfig.broadcastChannels ||
+                channelsInput ||
+                ''
+              ).trim(),
+              customDeliveryPayload: data.paymentConfig.customDeliveryPayload || customDeliveryPayload,
+            }),
+          })
+            .then((r) => r.json())
+            .then((rehyd: { ok?: boolean; webhookUrl?: string; botUsername?: string }) => {
+              if (rehyd.ok) {
+                setHasServerBotToken(true);
+                if (rehyd.webhookUrl) setBotWebhookUrl(rehyd.webhookUrl);
+                if (rehyd.botUsername) {
+                  setForm((prev) => ({ ...prev, botUsername: rehyd.botUsername! }));
+                }
+              }
+            })
+            .catch(() => undefined);
+        }
       }
       return { ok: true };
     } catch {
@@ -493,6 +553,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                     { id: 'ledger' as const, label: 'Buyers Ledger (Kab-Kab Kharida)', icon: ShoppingBag },
                     { id: 'users' as const, label: 'Gmail Users', icon: Users },
                     { id: 'delivery' as const, label: 'UPI & Saved Msg Setup', icon: Settings },
+                    { id: 'channels' as const, label: 'Post to Channels', icon: Megaphone },
                   ].map((tab) => {
                     const Icon = tab.icon;
                     const active = activeTab === tab.id;
@@ -514,7 +575,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                   })}
                 </div>
 
-                {activeTab !== 'delivery' && (
+                {activeTab !== 'delivery' && activeTab !== 'channels' && (
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -909,6 +970,7 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                               telegramVaultChatId: form.vaultChatId,
                               telegramDefaultMsgIds: form.defaultMessageIds,
                               ownerChatId: ownerChatId.trim(),
+                              broadcastChannels: channelsInput.trim(),
                               customDeliveryPayload,
                             }),
                           });
@@ -922,14 +984,20 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                           };
                           if (d.ok) {
                             if (d.botUsername) {
-                              nextConfig = { ...form, botUsername: d.botUsername };
+                              nextConfig = {
+                                ...form,
+                                botUsername: d.botUsername,
+                                broadcastChannels: channelsInput.trim(),
+                              };
                               setForm(nextConfig);
+                            } else {
+                              nextConfig = { ...form, broadcastChannels: channelsInput.trim() };
                             }
                             if (d.ownerChatId) {
                               setOwnerChatId(d.ownerChatId);
                             }
                             if (d.webhookConnected && d.webhookUrl) {
-                              setBotWebhookUrl(d.webhookUrl);
+                              setBotWebhookUrl(dataFallbackUrl(d.webhookUrl));
                             }
                             setHasServerBotToken(Boolean(form.botToken.trim() || hasServerBotToken));
                             setOwnerSaveMsg(
@@ -940,9 +1008,11 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                                 : 'Owner settings & secret panel links saved!'
                             );
                           } else {
+                            nextConfig = { ...form, broadcastChannels: channelsInput.trim() };
                             setOwnerSaveMsg('Saved locally (server rejected auth).');
                           }
                         } catch {
+                          nextConfig = { ...form, broadcastChannels: channelsInput.trim() };
                           setOwnerSaveMsg('Saved locally.');
                         }
                         onSave(nextConfig);
@@ -1202,6 +1272,232 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                       {pythonScript}
                     </pre>
                   </div>
+
+                  {/* Permanent Vercel Env Vars Helper */}
+                  <div className="pt-3 border-t border-zinc-800 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-200">
+                        Permanent Vercel Env Vars (Optional — Cold Start Ke Baad Bhi Bot Live Rahega)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const envText = [
+                            `TELEGRAM_BOT_TOKEN=${form.botToken.trim() || 'YOUR_BOTFATHER_TOKEN'}`,
+                            `TELEGRAM_BOT_USERNAME=${form.botUsername.trim().replace(/^@/, '') || 'YOUR_BOT_USERNAME'}`,
+                            `OWNER_CHAT_ID=${ownerChatId.trim() || 'YOUR_NUMERIC_TG_ID'}`,
+                            `TELEGRAM_BROADCAST_CHANNELS=${channelsInput.trim() || '@yourchannel1,@yourchannel2'}`,
+                          ].join('\n');
+                          navigator.clipboard?.writeText(envText);
+                          setCopiedEnvSnippet(true);
+                          window.setTimeout(() => setCopiedEnvSnippet(false), 1600);
+                        }}
+                        className="inline-flex items-center gap-1 bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs px-3 py-1.5 rounded-lg"
+                      >
+                        {copiedEnvSnippet ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedEnvSnippet ? 'Copied Env Vars' : 'Copy Vercel Env Vars'}</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      Agar aap Vercel Project → Settings → Environment Variables me yeh 4 values daal denge to server restart par bhi token kabhi reset nahi hoga.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'channels' && (
+                <div className="space-y-5">
+                  <div className="bg-black border border-emerald-500/35 rounded-2xl p-4 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+                      <Megaphone className="w-4 h-4 shrink-0" />
+                      <span>1-Click Website Auto-Poster (Saare Telegram Channels Me Ek Sath Post Karein)</span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      Mobile ka access dene ki koi zaroorat nahi hai (aur safety ke liye kisi ko phone access kabhi mat dein). Bas apne Telegram Bot (<span className="font-mono text-zinc-200">{form.botUsername ? `@${form.botUsername.replace(/^@/, '')}` : 'UPI & Setup tab me save karein'}</span>) ko apne sabhi channels me <span className="text-zinc-200 font-medium">Admin (Post Messages)</span> bana dein — website aur Bot dono jagah se 1-click me saare channels me promo post ho jayegi!
+                    </p>
+                  </div>
+
+                  {/* Known / Auto-detected channels */}
+                  <div className="bg-black border border-zinc-800 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-200">
+                        Auto-Detected Bot Channels ({knownChannels.length})
+                      </span>
+                      {knownChannels.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const list = knownChannels
+                              .map((c) => (c.username ? `@${c.username.replace(/^@/, '')}` : c.chatId))
+                              .join('\n');
+                            setChannelsInput(list);
+                          }}
+                          className="text-xs text-emerald-400 hover:underline font-medium"
+                        >
+                          Use Detected Channels
+                        </button>
+                      )}
+                    </div>
+                    {knownChannels.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500">
+                        Abhi koi channel auto-detect nahi hua. Bot ko channel me Admin banayein ya neeche seedha `@channelusername` / `-100channelid` likhein (Bot DM me <span className="font-mono text-zinc-300">/addchannel @username</span> bhi bhej sakte hain).
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {knownChannels.map((ch) => {
+                          const target = ch.username ? `@${ch.username.replace(/^@/, '')}` : ch.chatId;
+                          return (
+                            <button
+                              key={ch.chatId}
+                              type="button"
+                              onClick={() => {
+                                const lines = channelsInput
+                                  .split(/[\n,]+/)
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                if (!lines.includes(target)) {
+                                  setChannelsInput([...lines, target].join('\n'));
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-200 px-3 py-1.5 rounded-lg"
+                            >
+                              <span>{ch.title}</span>
+                              <span className="font-mono text-emerald-400">{target}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Website URL (Button + Post Link)
+                      </label>
+                      <div className="relative">
+                        <Globe className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="url"
+                          value={websiteUrlInput}
+                          onChange={(e) => setWebsiteUrlInput(e.target.value)}
+                          className="w-full bg-black border border-zinc-800 rounded-xl pl-9 pr-3 py-2 text-xs font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Telegram Channels (Ek line me ek `@channel` ya `-100...` ID)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={channelsInput}
+                        onChange={(e) => setChannelsInput(e.target.value)}
+                        placeholder={'@yourchannel1\n@yourchannel2\n-1001234567890'}
+                        className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1">
+                      Optional Promotional Post Text (Khali chhodenge to default BlackXera Startup + 6 Bots post jayega)
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={promoMessageText}
+                      onChange={(e) => setPromoMessageText(e.target.value)}
+                      placeholder={`🚀 BlackXera Complete Digital Seller Startup (₹${form.startupPriceInr}) + 6 BlackX Era Bot Files Live!\nWebsite: ${websiteUrlInput}`}
+                      className="w-full bg-black border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={broadcasting}
+                      onClick={async () => {
+                        setBroadcasting(true);
+                        setBroadcastError('');
+                        setBroadcastSummary('');
+                        setBroadcastResults([]);
+                        try {
+                          const res = await fetch('/api/startup/admin/broadcast-channels', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              password: pin.trim() || ownerConfig.ownerPassword,
+                              adminGmail: currentUserGmail,
+                              channels: channelsInput.trim(),
+                              websiteUrl: websiteUrlInput.trim(),
+                              customMessage: promoMessageText.trim(),
+                              botToken: form.botToken.trim(),
+                            }),
+                          });
+                          const data = (await res.json()) as {
+                            ok?: boolean;
+                            error?: string;
+                            summary?: string;
+                            results?: Array<{ channel: string; ok: boolean; error?: string }>;
+                          };
+                          if (!res.ok || !data.ok) {
+                            setBroadcastError(data.error || 'Channel broadcast failed.');
+                          } else {
+                            setBroadcastSummary(data.summary || 'Channels me post bhej diya gaya!');
+                            setBroadcastResults(Array.isArray(data.results) ? data.results : []);
+                            onSave({ ...form, broadcastChannels: channelsInput.trim() });
+                          }
+                        } catch {
+                          setBroadcastError('Network error while posting to channels.');
+                        } finally {
+                          setBroadcasting(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-xs py-2.5 px-5 rounded-xl"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{broadcasting ? 'Posting...' : 'Post Website to All Channels Now'}</span>
+                    </button>
+
+                    <a
+                      href={`https://t.me/share/url?url=${encodeURIComponent(websiteUrlInput)}&text=${encodeURIComponent(
+                        promoMessageText.trim() ||
+                          `🚀 ${form.brandName} — Only ₹${form.startupPriceInr} Full Startup + 6 BlackX Era Bot Files Live!\nCheck here: ${websiteUrlInput}`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs font-medium py-2.5 px-4 rounded-xl"
+                    >
+                      <Megaphone className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Share via Telegram App</span>
+                    </a>
+                  </div>
+
+                  {broadcastError && (
+                    <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+                      {broadcastError}
+                    </div>
+                  )}
+
+                  {broadcastSummary && (
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 space-y-2 text-xs">
+                      <div className="font-semibold text-emerald-300">{broadcastSummary}</div>
+                      {broadcastResults.length > 0 && (
+                        <ul className="space-y-1 font-mono text-[11px] text-zinc-300">
+                          {broadcastResults.map((r) => (
+                            <li key={r.channel}>
+                              {r.ok ? '✅' : '❌'} {r.channel}
+                              {r.error ? ` — ${r.error}` : ' — Posted!'}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1211,3 +1507,8 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
     </div>
   );
 };
+
+function dataFallbackUrl(url?: string): string {
+  return url || '';
+}
+
