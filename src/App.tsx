@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  Bot,
   Check,
   CheckCircle2,
   Clock,
@@ -9,6 +10,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Globe,
   HelpCircle,
   Layers,
   Lock,
@@ -16,6 +18,8 @@ import {
   Rocket,
   Send,
   ShieldCheck,
+  ShoppingBag,
+  Unlock,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -38,6 +42,13 @@ import {
   buildAllBotCodesBundleText,
 } from './data/startupBotCodesCatalog';
 import {
+  BUNDLE_CATALOG_ITEM,
+  FULL_MARKETPLACE_CATALOG,
+  MarketplaceCatalogItem,
+  isItemUnlockedForOrders,
+  resolveItemPrice,
+} from './data/startupMarketplaceCatalog';
+import {
   StartupCheckoutModal,
   StartupOrderReceipt,
 } from './components/startup/StartupCheckoutModal';
@@ -47,8 +58,11 @@ import {
   ServerPurchaseOrder,
   StartupUserSession,
 } from './components/startup/GmailAuthModal';
+import { TelegramBotHubPanel } from './components/startup/TelegramBotHubPanel';
 
 type PlaybookViewTab = 'real' | 'panel' | 'accounts' | 'margin';
+type WorkspaceMode = 'bot' | 'store';
+type MarketFilter = 'all' | 'bot' | 'panel' | 'website';
 
 const STORAGE_OWNER = 'bx_startup_owner_v2';
 const STORAGE_ORDERS = 'bx_startup_orders_v1';
@@ -79,13 +93,19 @@ export function App() {
   );
   const [selectedAppId, setSelectedAppId] = useState<AppBrandId>('telegram');
   const [appSubTab, setAppSubTab] = useState<PlaybookViewTab>('real');
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('bot');
+  const [marketCategory, setMarketCategory] = useState<MarketFilter>('all');
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutItem, setCheckoutItem] = useState<MarketplaceCatalogItem | null>(
+    BUNDLE_CATALOG_ITEM
+  );
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingCheckoutAfterLogin, setPendingCheckoutAfterLogin] = useState(false);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openBotScriptId, setOpenBotScriptId] = useState<string | null>(null);
+  const [openMarketPreviewId, setOpenMarketPreviewId] = useState<string | null>(null);
 
   // Per-app live margin calculator overrides
   const activeApp =
@@ -104,15 +124,31 @@ export function App() {
   useEffect(() => {
     fetch('/api/startup/public-bot')
       .then((r) => r.json())
-      .then((d: { ok?: boolean; botUsername?: string }) => {
-        if (d.ok && d.botUsername) {
-          setOwnerConfig((prev) =>
-            prev.botUsername === d.botUsername
-              ? prev
-              : { ...prev, botUsername: d.botUsername! }
-          );
+      .then(
+        (d: {
+          ok?: boolean;
+          botUsername?: string;
+          upiId?: string;
+          startupPriceInr?: number;
+          itemPrices?: Record<string, number>;
+        }) => {
+          if (d.ok) {
+            setOwnerConfig((prev) => ({
+              ...prev,
+              botUsername: d.botUsername || prev.botUsername,
+              upiId: d.upiId || prev.upiId,
+              startupPriceInr:
+                typeof d.startupPriceInr === 'number' && d.startupPriceInr > 0
+                  ? d.startupPriceInr
+                  : prev.startupPriceInr,
+              itemPrices:
+                d.itemPrices && Object.keys(d.itemPrices).length > 0
+                  ? { ...(prev.itemPrices || {}), ...d.itemPrices }
+                  : prev.itemPrices,
+            }));
+          }
         }
-      })
+      )
       .catch(() => undefined);
   }, []);
 
@@ -130,13 +166,18 @@ export function App() {
     }
   }, [ownerConfig, orders, currentUser]);
 
-  const openCheckoutWithGmailCheck = () => {
+  const openCheckoutForItem = (item?: MarketplaceCatalogItem) => {
+    setCheckoutItem(item || BUNDLE_CATALOG_ITEM);
     if (!currentUser) {
       setPendingCheckoutAfterLogin(true);
       setAuthModalOpen(true);
       return;
     }
     setCheckoutOpen(true);
+  };
+
+  const openCheckoutWithGmailCheck = () => {
+    openCheckoutForItem(BUNDLE_CATALOG_ITEM);
   };
 
   const handleGmailAuthSuccess = (
@@ -154,6 +195,8 @@ export function App() {
             buyerName: so.buyerName,
             buyerGmail: so.buyerGmail,
             buyerTelegram: so.buyerTelegram,
+            itemId: so.itemId,
+            itemCategory: so.itemCategory,
             appFocus: so.appFocus,
             utr: so.utr,
             amountInr: so.amountInr,
@@ -183,11 +226,23 @@ export function App() {
 
   const verifiedOrders = orders.filter((o) => o.status === 'verified');
   const pendingOrders = orders.filter((o) => o.status === 'pending');
-  const unlocked = verifiedOrders.length > 0;
   const isOwnerAdmin = Boolean(
     currentUser && (currentUser.isAdmin || isOwnerAdminGmail(currentUser.gmail))
   );
-  const price = ownerConfig.startupPriceInr || 200;
+  const hasFullBundle =
+    isOwnerAdmin ||
+    isItemUnlockedForOrders(BUNDLE_CATALOG_ITEM.id, verifiedOrders, false);
+  const unlocked = hasFullBundle || verifiedOrders.length > 0;
+  const unlockedIndividualCount = FULL_MARKETPLACE_CATALOG.filter(
+    (item) =>
+      item.category !== 'bundle' &&
+      isItemUnlockedForOrders(item.id, verifiedOrders, isOwnerAdmin)
+  ).length;
+  const price = resolveItemPrice(
+    BUNDLE_CATALOG_ITEM,
+    ownerConfig.itemPrices,
+    ownerConfig.startupPriceInr
+  );
   const [checkingPendingId, setCheckingPendingId] = useState<string | null>(null);
 
   const refreshOrderStatus = async (orderId: string) => {
@@ -233,7 +288,29 @@ export function App() {
   };
 
   const scrollTo = (id: string) => {
+    if (id !== 'top') {
+      setWorkspaceMode('store');
+      window.setTimeout(() => {
+        document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+      }, 40);
+      return;
+    }
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const downloadContentFile = (filename: string, content: string) => {
+    const mime = filename.endsWith('.html')
+      ? 'text/html'
+      : filename.endsWith('.py')
+      ? 'text/x-python'
+      : 'text/plain';
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const savedDispatcherSnippet = `# Saved Messages -> Buyer Auto-Forwarder (${ownerConfig.brandName})
@@ -275,10 +352,22 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-zinc-400">
             <button
               type="button"
-              onClick={() => scrollTo('top')}
+              onClick={() => {
+                setWorkspaceMode('bot');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 ${
+                workspaceMode === 'bot' ? 'text-emerald-400' : ''
+              }`}
+            >
+              Live Bot
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollTo('marketplace')}
               className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
             >
-              Overview
+              Store Catalog
             </button>
             <button
               type="button"
@@ -292,14 +381,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
               onClick={() => scrollTo('startup-kit')}
               className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
             >
-              ₹{price} Startup Kit
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollTo('auto-delivery')}
-              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
-            >
-              Saved Msg Delivery
+              ₹{price} Bundle
             </button>
             {isOwnerAdmin && (
               <button
@@ -335,7 +417,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                   setPendingCheckoutAfterLogin(false);
                   setAuthModalOpen(true);
                 } else {
-                  setCheckoutOpen(true);
+                  openCheckoutForItem(BUNDLE_CATALOG_ITEM);
                 }
               }}
               className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs sm:text-sm py-2 px-4 rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums"
@@ -344,8 +426,8 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                 {!currentUser
                   ? 'Gmail Sign In'
                   : unlocked
-                  ? 'Kit Unlocked'
-                  : `Start for ₹${price}`}
+                  ? 'Store Unlocked'
+                  : `Bundle · ₹${price}`}
               </span>
               <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
@@ -356,24 +438,29 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
         <div className="md:hidden border-t border-zinc-800/70 px-4 py-1.5 flex items-center justify-between gap-2 overflow-x-auto text-xs text-zinc-400">
           <button
             type="button"
+            onClick={() => {
+              setWorkspaceMode('bot');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`px-2 py-1 whitespace-nowrap shrink-0 ${
+              workspaceMode === 'bot' ? 'text-emerald-400 font-medium' : 'hover:text-zinc-100'
+            }`}
+          >
+            Live Bot
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollTo('marketplace')}
+            className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Store (15)
+          </button>
+          <button
+            type="button"
             onClick={() => scrollTo('apps-guide')}
             className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
           >
-            Apps Guide
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollTo('startup-kit')}
-            className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
-          >
-            ₹{price} Kit
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollTo('auto-delivery')}
-            className="px-2 py-1 hover:text-zinc-100 whitespace-nowrap shrink-0"
-          >
-            Saved Msg
+            Guides
           </button>
           {isOwnerAdmin && (
             <button
@@ -381,7 +468,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
               onClick={() => setOwnerOpen(true)}
               className="px-2 py-1 text-emerald-400 font-medium whitespace-nowrap shrink-0"
             >
-              Admin Panel
+              Admin
             </button>
           )}
           {currentUser && (
@@ -400,7 +487,137 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
         </div>
       </header>
 
-      <main id="top" className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-12">
+      <main id="top" className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-10">
+        {/* TOP COMPACT STATS + SCREENSHOT-STYLE DUAL-MODE SWITCHER */}
+        <section aria-label="Workspace Switcher" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-3 text-xs">
+            <div className="flex flex-wrap items-center gap-6">
+              <div>
+                <div className="text-zinc-500">Full Pack Fee</div>
+                <div className="font-display text-base font-bold text-emerald-400 tabular-nums">
+                  ₹{price}
+                </div>
+              </div>
+              <div>
+                <div className="text-zinc-500">Unlocked Items</div>
+                <div className="font-display text-base font-bold text-zinc-100 tabular-nums">
+                  {isOwnerAdmin ? '16 / 16 (Owner)' : `${unlockedIndividualCount} / 15`}
+                </div>
+              </div>
+              <div className="hidden sm:block">
+                <div className="text-zinc-500">Live Bot Handle</div>
+                <div className="font-mono text-sm font-semibold text-zinc-200">
+                  @{ownerConfig.botUsername.replace(/^@/, '')}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {isOwnerAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setOwnerOpen(true)}
+                  className="inline-flex items-center gap-1.5 bg-red-700/90 hover:bg-red-600 text-white font-semibold px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Open Admin Panel</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openCheckoutWithGmailCheck}
+                className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap tabular-nums"
+              >
+                <span>Buy Bundle · ₹{price}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="max-w-3xl mx-auto grid grid-cols-2 gap-2 p-1 bg-[#090A0D] border border-zinc-800 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode('bot')}
+              className={`inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                workspaceMode === 'bot'
+                  ? 'bg-zinc-900 text-zinc-100 border border-zinc-700'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Bot className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Live Telegram Bot</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode('store')}
+              className={`inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                workspaceMode === 'store'
+                  ? 'bg-zinc-900 text-zinc-100 border border-zinc-700'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <ShoppingBag className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Store &amp; Admin Panel</span>
+            </button>
+          </div>
+        </section>
+
+        {workspaceMode === 'bot' ? (
+          <div className="space-y-6">
+            <TelegramBotHubPanel
+              ownerConfig={ownerConfig}
+              currentUser={currentUser}
+              verifiedOrders={verifiedOrders}
+              pendingOrders={pendingOrders}
+              isOwnerAdmin={isOwnerAdmin}
+              onBuyItem={(item) => openCheckoutForItem(item)}
+              onOpenAuth={() => {
+                setPendingCheckoutAfterLogin(false);
+                setAuthModalOpen(true);
+              }}
+              onOpenAdmin={() => setOwnerOpen(true)}
+              onSwitchToStore={(cat) => {
+                setMarketCategory(cat || 'all');
+                scrollTo('marketplace');
+              }}
+            />
+
+            <div className="max-w-3xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => scrollTo('marketplace')}
+                className="bg-[#090A0D] hover:bg-zinc-900 border border-zinc-800 rounded-xl p-4 text-left space-y-1 transition-colors"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-emerald-400">
+                  <span>All 15 Items Available Separately</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-xs text-zinc-300">
+                  Browse 6 Bot Codes (.py), 6 Cheap Panels (Lolzteam / HStock / SMM / OTP) &amp; 3 Websites
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => (isOwnerAdmin ? setOwnerOpen(true) : openCheckoutWithGmailCheck())}
+                className="bg-[#090A0D] hover:bg-zinc-900 border border-zinc-800 rounded-xl p-4 text-left space-y-1 transition-colors"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-emerald-400">
+                  <span>
+                    {isOwnerAdmin
+                      ? 'Admin Panel (Prices, Channels, Orders)'
+                      : `Complete Business Bundle · ₹${price}`}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-xs text-zinc-300">
+                  {isOwnerAdmin
+                    ? 'Har item ka price change karein, channels add/broadcast karein ya manual orders approve karein'
+                    : 'Ek baar ₹200 pay karke saare 6 Bots + 6 Panels + 3 Websites ek saath unlock karein'}
+                </div>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
         {/* SECTION 1: PURE BLACK HERO */}
         <section className="relative overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#050507]">
           {!heroImgFailed ? (
@@ -563,6 +780,202 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                     {item.title}
                   </h3>
                   <p className="text-xs text-zinc-400 leading-relaxed">{item.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* SECTION 1C: SEPARATE ITEM STORE (BOT CODES, CHEAP PANELS & WEBSITES) */}
+        <section id="marketplace" aria-label="Separate Marketplace Catalog" className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-800/80 pb-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>Har Item Alag-Alag Ya Complete Bundle Buy Karein</span>
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-zinc-100 mt-1">
+                Bot Codes, Cheap Panels &amp; Ready Websites Store
+              </h2>
+              <p className="text-sm text-zinc-400 mt-1 max-w-3xl">
+                Apni zaroorat ke hisaab se koi bhi ek Python Bot (₹49–₹79), Cheap Panel Link + Guide (₹39–₹49) ya Ready Website (₹99–₹149) alag se buy karein — ya ek saath All-In-One Pack sirf ₹{price} me unlock karein.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={openCheckoutWithGmailCheck}
+              className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-4 rounded-xl whitespace-nowrap shrink-0 self-start tabular-nums"
+            >
+              <span>Unlock All 15 Items · ₹{price}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Category Filter Tabs */}
+          <div className="flex items-center gap-1.5 p-1 bg-[#090A0D] border border-zinc-800 rounded-xl overflow-x-auto">
+            {[
+              { id: 'all' as const, label: 'All Store Items (15)', icon: ShoppingBag },
+              { id: 'bot' as const, label: 'Bot Codes .py (6)', icon: Bot },
+              { id: 'panel' as const, label: 'Cheap Panels (6)', icon: Layers },
+              { id: 'website' as const, label: 'Websites HTML/Full (3)', icon: Globe },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = marketCategory === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setMarketCategory(tab.id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Marketplace Item Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {FULL_MARKETPLACE_CATALOG.filter(
+              (item) =>
+                item.category !== 'bundle' &&
+                (marketCategory === 'all' || item.category === marketCategory)
+            ).map((item) => {
+              const itemPrice = resolveItemPrice(item, ownerConfig.itemPrices);
+              const itemUnlocked = isItemUnlockedForOrders(
+                item.id,
+                verifiedOrders,
+                isOwnerAdmin
+              );
+              const previewOpen = openMarketPreviewId === item.id;
+
+              return (
+                <div
+                  key={item.id}
+                  className="bg-[#090A0D] border border-zinc-800/90 rounded-2xl p-5 flex flex-col justify-between space-y-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 rounded-md">
+                        {item.category === 'bot'
+                          ? 'Bot Code (.py)'
+                          : item.category === 'panel'
+                          ? 'Cheap Panel'
+                          : 'Website'}
+                      </span>
+                      <span className="font-display text-lg font-bold text-zinc-100 tabular-nums">
+                        ₹{itemPrice}
+                      </span>
+                    </div>
+
+                    <div>
+                      <h3 className="font-display text-base font-bold text-zinc-100">
+                        {item.title}
+                      </h3>
+                      <div className="text-[11px] text-emerald-400/90 mt-0.5 font-medium">
+                        {item.shortTag}
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      {item.description}
+                    </p>
+
+                    <ul className="space-y-1.5 text-xs text-zinc-300">
+                      {item.highlights.map((hl) => (
+                        <li key={hl} className="flex items-start gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                          <span>{hl}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="space-y-2.5 pt-3 border-t border-zinc-800/80">
+                    {!itemUnlocked ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openCheckoutForItem(item)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-3 rounded-xl transition-colors tabular-nums whitespace-nowrap"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Buy This · ₹{itemPrice}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openCheckoutWithGmailCheck}
+                          className="inline-flex items-center justify-center bg-black hover:bg-zinc-900 border border-zinc-700 text-zinc-300 font-medium text-xs py-2.5 px-3 rounded-xl transition-colors tabular-nums whitespace-nowrap"
+                          title="Unlock all 15 items together"
+                        >
+                          All · ₹{price}
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                            <Unlock className="w-3.5 h-3.5" />
+                            <span>Unlocked</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenMarketPreviewId(previewOpen ? null : item.id)
+                            }
+                            className="inline-flex items-center gap-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs font-medium px-2.5 py-1.5 rounded-lg"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>{previewOpen ? 'Hide' : 'Open'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copySnippet(
+                                `mkt-${item.id}`,
+                                item.unlockedCode || item.unlockedDetails
+                              )
+                            }
+                            className="inline-flex items-center gap-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs px-2.5 py-1.5 rounded-lg"
+                          >
+                            {copiedId === `mkt-${item.id}` ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>{copiedId === `mkt-${item.id}` ? 'Copied' : 'Copy'}</span>
+                          </button>
+                          {item.unlockedCode && item.deliverableFilename && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                downloadContentFile(
+                                  item.deliverableFilename!,
+                                  item.unlockedCode!
+                                )
+                              }
+                              className="inline-flex items-center gap-1 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs px-2.5 py-1.5 rounded-lg"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {previewOpen && (
+                          <pre className="bg-black border border-zinc-800 rounded-xl p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-56 leading-relaxed whitespace-pre-wrap break-all">
+                            {item.unlockedCode || item.unlockedDetails}
+                          </pre>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -928,83 +1341,94 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const kitTxt =
-                          verifiedOrders[0].deliveredKitText ||
-                          buildCompleteStartupTelegramText({
-                            brandName: ownerConfig.brandName,
-                            ownerHandle: ownerConfig.ownerHandle,
-                            orderId: verifiedOrders[0].orderId,
-                            buyerName: verifiedOrders[0].buyerName,
-                            buyerGmail: verifiedOrders[0].buyerGmail,
-                            buyerTelegram: verifiedOrders[0].buyerTelegram,
-                            utr: verifiedOrders[0].utr,
-                            amountInr: verifiedOrders[0].amountInr,
-                            siteUrl:
-                              typeof window !== 'undefined'
-                                ? window.location.origin
-                                : 'https://blackxera-startup.vercel.app',
-                          });
-                        const blob = new Blob([kitTxt], { type: 'text/plain' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = `BlackXera_Startup_Kit_${verifiedOrders[0].orderId}.txt`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                      }}
-                      className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>Download Panel Links (.txt)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const blob = new Blob([savedDispatcherSnippet], {
-                          type: 'text/plain',
-                        });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = 'saved_delivery.py';
-                        a.click();
-                        URL.revokeObjectURL(url);
-                      }}
-                      className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>saved_delivery.py</span>
-                    </button>
-                    <a
-                      href={`https://t.me/share/url?url=${encodeURIComponent(
-                        typeof window !== 'undefined' ? window.location.origin : 'https://blackxera-startup.vercel.app'
-                      )}&text=${encodeURIComponent(
-                        verifiedOrders[0].deliveredKitText ||
-                          buildCompleteStartupTelegramText({
-                            brandName: ownerConfig.brandName,
-                            ownerHandle: ownerConfig.ownerHandle,
-                            orderId: verifiedOrders[0].orderId,
-                            buyerName: verifiedOrders[0].buyerName,
-                            buyerGmail: verifiedOrders[0].buyerGmail,
-                            buyerTelegram: verifiedOrders[0].buyerTelegram,
-                            utr: verifiedOrders[0].utr,
-                            amountInr: verifiedOrders[0].amountInr,
-                            siteUrl:
-                              typeof window !== 'undefined'
-                                ? window.location.origin
-                                : 'https://blackxera-startup.vercel.app',
-                          })
-                      )}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
-                    >
-                      <Send className="w-3 h-3" />
-                      <span>Save Panel Links to TG Saved Messages</span>
-                    </a>
+                    {verifiedOrders[0].deliveredKitText ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadContentFile(
+                            `BlackXera_Order_${verifiedOrders[0].orderId}.txt`,
+                            verifiedOrders[0].deliveredKitText!
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Download Delivery (.txt)</span>
+                      </button>
+                    ) : (
+                      hasFullBundle && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const kitTxt = buildCompleteStartupTelegramText({
+                              brandName: ownerConfig.brandName,
+                              ownerHandle: ownerConfig.ownerHandle,
+                              orderId: verifiedOrders[0].orderId,
+                              buyerName: verifiedOrders[0].buyerName,
+                              buyerGmail: verifiedOrders[0].buyerGmail,
+                              buyerTelegram: verifiedOrders[0].buyerTelegram,
+                              utr: verifiedOrders[0].utr,
+                              amountInr: verifiedOrders[0].amountInr,
+                              siteUrl:
+                                typeof window !== 'undefined'
+                                  ? window.location.origin
+                                  : 'https://blackxera-startup.vercel.app',
+                            });
+                            downloadContentFile(
+                              `BlackXera_Startup_Kit_${verifiedOrders[0].orderId}.txt`,
+                              kitTxt
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Download Panel Links (.txt)</span>
+                        </button>
+                      )
+                    )}
+                    {hasFullBundle && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadContentFile('saved_delivery.py', savedDispatcherSnippet)
+                          }
+                          className="inline-flex items-center gap-1 text-zinc-200 hover:text-emerald-400 font-medium"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>saved_delivery.py</span>
+                        </button>
+                        <a
+                          href={`https://t.me/share/url?url=${encodeURIComponent(
+                            typeof window !== 'undefined'
+                              ? window.location.origin
+                              : 'https://blackxera-startup.vercel.app'
+                          )}&text=${encodeURIComponent(
+                            verifiedOrders[0].deliveredKitText ||
+                              buildCompleteStartupTelegramText({
+                                brandName: ownerConfig.brandName,
+                                ownerHandle: ownerConfig.ownerHandle,
+                                orderId: verifiedOrders[0].orderId,
+                                buyerName: verifiedOrders[0].buyerName,
+                                buyerGmail: verifiedOrders[0].buyerGmail,
+                                buyerTelegram: verifiedOrders[0].buyerTelegram,
+                                utr: verifiedOrders[0].utr,
+                                amountInr: verifiedOrders[0].amountInr,
+                                siteUrl:
+                                  typeof window !== 'undefined'
+                                    ? window.location.origin
+                                    : 'https://blackxera-startup.vercel.app',
+                              })
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>Save Panel Links to TG Saved Messages</span>
+                        </a>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
@@ -1074,7 +1498,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
               </p>
             </div>
 
-            {(unlocked || isOwnerAdmin) && (
+            {hasFullBundle && (
               <button
                 type="button"
                 onClick={() => {
@@ -1100,7 +1524,17 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {STARTUP_BOT_SCRIPTS_CATALOG.map((b) => {
-              const canAccess = unlocked || isOwnerAdmin;
+              const catalogItem = FULL_MARKETPLACE_CATALOG.find(
+                (item) => item.id === `bot:${b.id}`
+              );
+              const singleBotPrice = catalogItem
+                ? resolveItemPrice(catalogItem, ownerConfig.itemPrices)
+                : 59;
+              const canAccess = isItemUnlockedForOrders(
+                `bot:${b.id}`,
+                verifiedOrders,
+                isOwnerAdmin
+              );
               const expanded = openBotScriptId === b.id;
               return (
                 <div
@@ -1112,10 +1546,15 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                       <span className="font-mono text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 rounded-lg truncate">
                         {b.filename}
                       </span>
-                      {!canAccess && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 shrink-0">
-                          <Lock className="w-3 h-3" />
-                          <span>Locked</span>
+                      {!canAccess ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-200 tabular-nums shrink-0">
+                          <Lock className="w-3 h-3 text-zinc-400" />
+                          <span>₹{singleBotPrice}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium shrink-0">
+                          <Unlock className="w-3 h-3" />
+                          <span>Unlocked</span>
                         </span>
                       )}
                     </div>
@@ -1149,14 +1588,23 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
 
                   <div className="space-y-3 pt-2 border-t border-zinc-800/80">
                     {!canAccess ? (
-                      <button
-                        type="button"
-                        onClick={openCheckoutWithGmailCheck}
-                        className="w-full inline-flex items-center justify-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 font-semibold text-xs py-2.5 px-4 rounded-xl transition-colors"
-                      >
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>Unlock All 6 Files · ₹{price}</span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openCheckoutForItem(catalogItem || BUNDLE_CATALOG_ITEM)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs py-2.5 px-3 rounded-xl transition-colors tabular-nums whitespace-nowrap"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Buy Bot · ₹{singleBotPrice}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openCheckoutWithGmailCheck}
+                          className="inline-flex items-center justify-center bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-medium text-xs py-2.5 px-3 rounded-xl transition-colors tabular-nums whitespace-nowrap"
+                        >
+                          All 6 · ₹{price}
+                        </button>
+                      </div>
                     ) : (
                       <>
                         <div className="flex flex-wrap items-center gap-2">
@@ -1184,15 +1632,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              const blob = new Blob([b.code], { type: 'text/x-python' });
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = b.filename;
-                              a.click();
-                              URL.revokeObjectURL(url);
-                            }}
+                            onClick={() => downloadContentFile(b.filename, b.code)}
                             className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs px-3 py-1.5 rounded-lg"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -1261,6 +1701,8 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
             ))}
           </div>
         </section>
+          </>
+        )}
       </main>
 
       {/* Clean Quiet Footer */}
@@ -1344,6 +1786,7 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
         isOpen={checkoutOpen}
         ownerConfig={ownerConfig}
         currentUser={currentUser}
+        selectedItem={checkoutItem}
         selectedAppName={activeApp.name}
         selectedMessageIds={activeApp.vaultMessageIds}
         onRequestGmailLogin={() => {
@@ -1367,6 +1810,12 @@ with TelegramClient("owner_saved", API_ID, API_HASH) as client:
           currentUserGmail={currentUser?.gmail}
           localOrders={orders}
           onSave={(updated) => setOwnerConfig(updated)}
+          onOrderAdded={(receipt) =>
+            setOrders((prev) => [
+              receipt,
+              ...prev.filter((o) => o.orderId !== receipt.orderId),
+            ])
+          }
           onClose={() => setOwnerOpen(false)}
         />
       )}

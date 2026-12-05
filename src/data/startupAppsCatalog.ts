@@ -38,6 +38,7 @@ export interface StartupOwnerConfig {
   defaultMessageIds: string;
   broadcastChannels?: string;
   deliveryMode: 'bot_vault' | 'saved_messages_userbot';
+  itemPrices?: Record<string, number>;
 }
 
 export const DEFAULT_STARTUP_OWNER: StartupOwnerConfig = {
@@ -54,6 +55,7 @@ export const DEFAULT_STARTUP_OWNER: StartupOwnerConfig = {
   defaultMessageIds: '2,3,4',
   broadcastChannels: '',
   deliveryMode: 'bot_vault',
+  itemPrices: {},
 };
 
 export const STARTUP_APPS_CATALOG: StartupAppPlaybook[] = [

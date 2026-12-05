@@ -27,6 +27,8 @@ export interface ServerPurchaseOrder {
   buyerName: string;
   buyerGmail: string;
   buyerTelegram: string;
+  itemId?: string;
+  itemCategory?: 'bundle' | 'bot' | 'panel' | 'website';
   appFocus: string;
   utr: string;
   amountInr: number;

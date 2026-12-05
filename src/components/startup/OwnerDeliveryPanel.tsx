@@ -15,10 +15,16 @@ import {
   Settings,
   Megaphone,
   Globe,
+  Tag,
+  Plus,
 } from 'lucide-react';
 import {
   isOwnerAdminGmail,
 } from '../../data/startupPanelsCatalog';
+import {
+  FULL_MARKETPLACE_CATALOG,
+  resolveItemPrice,
+} from '../../data/startupMarketplaceCatalog';
 import { StartupOwnerConfig } from '../../data/startupAppsCatalog';
 import { ServerPurchaseOrder, StartupUserSession } from './GmailAuthModal';
 import { StartupOrderReceipt } from './StartupCheckoutModal';
@@ -29,10 +35,11 @@ interface OwnerDeliveryPanelProps {
   currentUserGmail?: string | null;
   localOrders?: StartupOrderReceipt[];
   onSave: (updated: StartupOwnerConfig) => void;
+  onOrderAdded?: (receipt: StartupOrderReceipt) => void;
   onClose: () => void;
 }
 
-type AdminTab = 'ledger' | 'users' | 'delivery' | 'channels';
+type AdminTab = 'ledger' | 'prices' | 'users' | 'delivery' | 'channels';
 
 export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   isOpen,
@@ -40,6 +47,7 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
   currentUserGmail,
   localOrders = [],
   onSave,
+  onOrderAdded,
   onClose,
 }) => {
   const [unlocked, setUnlocked] = useState(false);
@@ -91,6 +99,27 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
     Array<{ channel: string; ok: boolean; error?: string }>
   >([]);
   const [copiedEnvSnippet, setCopiedEnvSnippet] = useState(false);
+
+  const [itemPricesDraft, setItemPricesDraft] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {};
+    for (const item of FULL_MARKETPLACE_CATALOG) {
+      initial[item.id] = resolveItemPrice(item, ownerConfig.itemPrices, ownerConfig.startupPriceInr);
+    }
+    return initial;
+  });
+  const [savingPrices, setSavingPrices] = useState(false);
+  const [pricesMsg, setPricesMsg] = useState('');
+
+  const [showAddOrder, setShowAddOrder] = useState(false);
+  const [mBuyerName, setMBuyerName] = useState('');
+  const [mBuyerGmail, setMBuyerGmail] = useState('');
+  const [mBuyerTg, setMBuyerTg] = useState('');
+  const [mItemId, setMItemId] = useState('bundle:all-in-one');
+  const [mAmountInr, setMAmountInr] = useState<number>(() => ownerConfig.startupPriceInr || 200);
+  const [mUtr, setMUtr] = useState('');
+  const [mStatus, setMStatus] = useState<'verified' | 'pending'>('verified');
+  const [addingOrder, setAddingOrder] = useState(false);
+  const [addOrderFeedback, setAddOrderFeedback] = useState('');
 
   // Merge server ledger with local device orders as a fallback if serverless /tmp resets
   const combinedOrders = useMemo(() => {
@@ -195,6 +224,9 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
           customDeliveryPayload?: string;
           broadcastChannels?: string;
           knownChannels?: Array<{ chatId: string; title: string; username?: string; status: string }>;
+          upiId?: string;
+          startupPriceInr?: number;
+          itemPrices?: Record<string, number>;
         };
       };
       if (!res.ok || !data.ok) {
@@ -208,11 +240,23 @@ export const OwnerDeliveryPanel: React.FC<OwnerDeliveryPanelProps> = ({
         if (data.paymentConfig.webhookSecret) {
           setWebhookSecret(data.paymentConfig.webhookSecret);
         }
-        if (data.paymentConfig.telegramBotUsername) {
+        if (data.paymentConfig.telegramBotUsername || data.paymentConfig.upiId || data.paymentConfig.startupPriceInr || data.paymentConfig.itemPrices) {
           setForm((prev) => ({
             ...prev,
             botUsername: data.paymentConfig!.telegramBotUsername || prev.botUsername,
+            upiId: data.paymentConfig!.upiId || prev.upiId,
+            startupPriceInr: data.paymentConfig!.startupPriceInr || prev.startupPriceInr,
+            itemPrices: data.paymentConfig!.itemPrices || prev.itemPrices,
           }));
+          const mergedPrices: Record<string, number> = {};
+          for (const item of FULL_MARKETPLACE_CATALOG) {
+            mergedPrices[item.id] = resolveItemPrice(
+              item,
+              data.paymentConfig.itemPrices || ownerConfig.itemPrices,
+              data.paymentConfig.startupPriceInr || ownerConfig.startupPriceInr
+            );
+          }
+          setItemPricesDraft(mergedPrices);
         }
         setHasServerBotToken(Boolean(data.paymentConfig.hasBotToken));
         setBotWebhookUrl(data.paymentConfig.telegramBotWebhookUrl || '');
@@ -552,10 +596,11 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
                 <div className="flex items-center gap-1.5 p-1 bg-black border border-zinc-800 rounded-xl overflow-x-auto">
                   {[
-                    { id: 'ledger' as const, label: 'Buyers Ledger (Kab-Kab Kharida)', icon: ShoppingBag },
+                    { id: 'ledger' as const, label: 'Orders & Add Order', icon: ShoppingBag },
+                    { id: 'prices' as const, label: 'Prices & Pack', icon: Tag },
                     { id: 'users' as const, label: 'Gmail Users', icon: Users },
-                    { id: 'delivery' as const, label: 'UPI & Saved Msg Setup', icon: Settings },
-                    { id: 'channels' as const, label: 'Post to Channels', icon: Megaphone },
+                    { id: 'delivery' as const, label: 'UPI & Bot Setup', icon: Settings },
+                    { id: 'channels' as const, label: 'Add & Post Channels', icon: Megaphone },
                   ].map((tab) => {
                     const Icon = tab.icon;
                     const active = activeTab === tab.id;
@@ -577,8 +622,18 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                   })}
                 </div>
 
-                {activeTab !== 'delivery' && activeTab !== 'channels' && (
+                {(activeTab === 'ledger' || activeTab === 'users') && (
                   <div className="flex items-center gap-2">
+                    {activeTab === 'ledger' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddOrder((v) => !v)}
+                        className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-400 text-xs font-semibold px-3 py-2 rounded-xl whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Order</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => fetchAdminLedger(pin.trim() || ownerConfig.ownerPassword)}
@@ -605,6 +660,185 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
 
               {activeTab === 'ledger' && (
                 <div className="space-y-4">
+                  {/* Add Order Manually Form */}
+                  {showAddOrder && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setAddingOrder(true);
+                        setAddOrderFeedback('');
+                        const chosenItem =
+                          FULL_MARKETPLACE_CATALOG.find((x) => x.id === mItemId) ||
+                          FULL_MARKETPLACE_CATALOG[0];
+                        try {
+                          const res = await fetch('/api/startup/admin/add-order', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              password: pin.trim() || ownerConfig.ownerPassword,
+                              adminGmail: currentUserGmail,
+                              buyerName: mBuyerName.trim(),
+                              buyerGmail: mBuyerGmail.trim(),
+                              buyerTelegram: mBuyerTg.trim(),
+                              itemId: chosenItem.id,
+                              appFocus: chosenItem.title,
+                              amountInr: mAmountInr,
+                              utr: mUtr.trim(),
+                              status: mStatus,
+                            }),
+                          });
+                          const d = (await res.json()) as {
+                            ok?: boolean;
+                            error?: string;
+                            order?: ServerPurchaseOrder;
+                            orders?: ServerPurchaseOrder[];
+                          };
+                          if (!res.ok || !d.ok || !d.order) {
+                            setAddOrderFeedback(d.error || 'Could not add order.');
+                          } else {
+                            if (Array.isArray(d.orders)) {
+                              setServerOrders(d.orders);
+                            } else {
+                              setServerOrders((prev) => [d.order!, ...prev]);
+                            }
+                            if (onOrderAdded) {
+                              onOrderAdded({
+                                ...d.order,
+                                statusMessage: 'Added manually by Owner Admin.',
+                              });
+                            }
+                            setAddOrderFeedback(
+                              `Order ${d.order.orderId} added (${d.order.status})!${d.order.deliveredDirect ? ' Telegram Bot ne files direct DM bhej di.' : ''}`
+                            );
+                            setMBuyerName('');
+                            setMBuyerGmail('');
+                            setMBuyerTg('');
+                            setMUtr('');
+                          }
+                        } catch {
+                          setAddOrderFeedback('Network error adding order.');
+                        } finally {
+                          setAddingOrder(false);
+                        }
+                      }}
+                      className="bg-black border border-emerald-500/35 rounded-2xl p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-emerald-400">
+                          Add Order Manually (Auto-Unlocks Web + Sends to Buyer Bot DM)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddOrder(false)}
+                          className="text-xs text-zinc-400 hover:text-zinc-200"
+                        >
+                          Close
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                        <div>
+                          <label className="block text-[11px] text-zinc-400 mb-1">Buyer Name</label>
+                          <input
+                            type="text"
+                            value={mBuyerName}
+                            onChange={(e) => setMBuyerName(e.target.value)}
+                            placeholder="Client Name"
+                            className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 text-zinc-100"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-zinc-400 mb-1">Buyer Gmail (@gmail.com)</label>
+                          <input
+                            type="email"
+                            value={mBuyerGmail}
+                            onChange={(e) => setMBuyerGmail(e.target.value)}
+                            placeholder="client@gmail.com"
+                            className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 font-mono text-zinc-100"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-zinc-400 mb-1">Buyer Telegram (@handle / ID)</label>
+                          <input
+                            type="text"
+                            value={mBuyerTg}
+                            onChange={(e) => setMBuyerTg(e.target.value)}
+                            placeholder="@client or 612345678"
+                            className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 font-mono text-zinc-100"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-zinc-400 mb-1">Select Product / Bundle</label>
+                          <select
+                            value={mItemId}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              setMItemId(nextId);
+                              setMAmountInr(itemPricesDraft[nextId] || 200);
+                            }}
+                            className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 text-zinc-100"
+                          >
+                            {FULL_MARKETPLACE_CATALOG.map((it) => (
+                              <option key={it.id} value={it.id}>
+                                {it.title} (₹{itemPricesDraft[it.id] || it.defaultPriceInr})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-zinc-400 mb-1">Amount (₹)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={mAmountInr}
+                            onChange={(e) => setMAmountInr(Math.max(1, Number(e.target.value)))}
+                            className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 font-mono text-zinc-100"
+                            required
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] text-zinc-400 mb-1">UTR / Ref</label>
+                            <input
+                              type="text"
+                              value={mUtr}
+                              onChange={(e) => setMUtr(e.target.value)}
+                              placeholder="Optional auto"
+                              className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 font-mono text-zinc-100"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-zinc-400 mb-1">Status</label>
+                            <select
+                              value={mStatus}
+                              onChange={(e) =>
+                                setMStatus(e.target.value === 'pending' ? 'pending' : 'verified')
+                              }
+                              className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 text-zinc-100"
+                            >
+                              <option value="verified">Verified</option>
+                              <option value="pending">Pending</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="submit"
+                          disabled={addingOrder}
+                          className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-xs px-4 py-2 rounded-xl"
+                        >
+                          {addingOrder ? 'Saving...' : 'Create Order & Deliver'}
+                        </button>
+                        {addOrderFeedback && (
+                          <span className="text-xs text-emerald-400">{addOrderFeedback}</span>
+                        )}
+                      </div>
+                    </form>
+                  )}
+
                   {/* Search & Status Filter */}
                   <div className="flex flex-col sm:flex-row gap-3">
                     <div className="relative flex-1">
@@ -723,6 +957,131 @@ with TelegramClient("owner_saved_session", API_ID, API_HASH) as client:
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {activeTab === 'prices' && (
+                <div className="space-y-5">
+                  <div className="bg-black border border-zinc-800 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Owner Receiving UPI ID
+                      </label>
+                      <input
+                        type="text"
+                        value={form.upiId}
+                        onChange={(e) => setForm({ ...form, upiId: e.target.value })}
+                        className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Complete All-In-One Bundle Price (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={itemPricesDraft['bundle:all-in-one'] ?? form.startupPriceInr}
+                        onChange={(e) => {
+                          const val = Math.max(1, Number(e.target.value));
+                          setItemPricesDraft((p) => ({ ...p, 'bundle:all-in-one': val }));
+                          setForm((f) => ({ ...f, startupPriceInr: val }));
+                        }}
+                        className="w-full bg-[#0A0B0E] border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-emerald-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Individual Item Prices (Bots, Panels &amp; Websites — Synced to Web &amp; Bot Live)
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {FULL_MARKETPLACE_CATALOG.filter((x) => x.category !== 'bundle').map((item) => (
+                        <div
+                          key={item.id}
+                          className="bg-black border border-zinc-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-zinc-100 truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[11px] font-mono text-zinc-500">
+                              {item.category.toUpperCase()} · Default ₹{item.defaultPriceInr}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-xs text-zinc-500">₹</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={itemPricesDraft[item.id] ?? item.defaultPriceInr}
+                              onChange={(e) =>
+                                setItemPricesDraft((p) => ({
+                                  ...p,
+                                  [item.id]: Math.max(1, Number(e.target.value)),
+                                }))
+                              }
+                              className="w-20 bg-[#0A0B0E] border border-zinc-700 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-100 text-right"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={savingPrices}
+                      onClick={async () => {
+                        setSavingPrices(true);
+                        setPricesMsg('');
+                        const bundleVal = itemPricesDraft['bundle:all-in-one'] || form.startupPriceInr || 200;
+                        try {
+                          const r = await fetch('/api/startup/admin/catalog-config', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              password: pin.trim() || ownerConfig.ownerPassword,
+                              adminGmail: currentUserGmail,
+                              upiId: form.upiId.trim(),
+                              startupPriceInr: bundleVal,
+                              itemPrices: itemPricesDraft,
+                            }),
+                          });
+                          const d = (await r.json()) as {
+                            ok?: boolean;
+                            error?: string;
+                            upiId?: string;
+                            startupPriceInr?: number;
+                            itemPrices?: Record<string, number>;
+                          };
+                          if (!r.ok || !d.ok) {
+                            setPricesMsg(d.error || 'Could not update prices.');
+                          } else {
+                            const updatedConfig: StartupOwnerConfig = {
+                              ...form,
+                              upiId: d.upiId || form.upiId,
+                              startupPriceInr: d.startupPriceInr || bundleVal,
+                              itemPrices: d.itemPrices || itemPricesDraft,
+                            };
+                            setForm(updatedConfig);
+                            onSave(updatedConfig);
+                            setPricesMsg('Saare prices live update ho gaye (Website + Telegram Bot dono par)!');
+                          }
+                        } catch {
+                          setPricesMsg('Network error updating prices.');
+                        } finally {
+                          setSavingPrices(false);
+                        }
+                      }}
+                      className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-xs px-5 py-2.5 rounded-xl"
+                    >
+                      {savingPrices ? 'Saving Prices...' : 'Save All Prices Live'}
+                    </button>
+                    {pricesMsg && <span className="text-xs text-emerald-400">{pricesMsg}</span>}
+                  </div>
                 </div>
               )}
 

@@ -17,6 +17,11 @@ import {
 } from 'lucide-react';
 import { StartupOwnerConfig } from '../../data/startupAppsCatalog';
 import { buildCompleteStartupTelegramText } from '../../data/startupPanelsCatalog';
+import {
+  BUNDLE_CATALOG_ITEM,
+  MarketplaceCatalogItem,
+  resolveItemPrice,
+} from '../../data/startupMarketplaceCatalog';
 import { RealAppIcon } from './RealAppIcons';
 import { StartupUserSession } from './GmailAuthModal';
 
@@ -25,6 +30,8 @@ export interface StartupOrderReceipt {
   buyerName: string;
   buyerGmail: string;
   buyerTelegram: string;
+  itemId?: string;
+  itemCategory?: 'bundle' | 'bot' | 'panel' | 'website';
   appFocus: string;
   utr: string;
   amountInr: number;
@@ -44,6 +51,7 @@ interface StartupCheckoutModalProps {
   isOpen: boolean;
   ownerConfig: StartupOwnerConfig;
   currentUser: StartupUserSession | null;
+  selectedItem?: MarketplaceCatalogItem | null;
   selectedAppName?: string;
   selectedMessageIds?: string;
   onRequestGmailLogin?: () => void;
@@ -56,6 +64,7 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
   isOpen,
   ownerConfig,
   currentUser,
+  selectedItem,
   selectedAppName,
   selectedMessageIds,
   onRequestGmailLogin,
@@ -74,11 +83,23 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [receipt, setReceipt] = useState<StartupOrderReceipt | null>(null);
 
-  const amount = ownerConfig.startupPriceInr || 200;
+  const activeItem = selectedItem || BUNDLE_CATALOG_ITEM;
+  const amount = resolveItemPrice(
+    activeItem,
+    ownerConfig.itemPrices,
+    ownerConfig.startupPriceInr
+  );
 
   const upiUri = `upi://pay?pa=${encodeURIComponent(
     ownerConfig.upiId
   )}&pn=${encodeURIComponent(ownerConfig.brandName)}&am=${amount}&cu=INR`;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setReceipt(null);
+    setErrorMsg('');
+    setUtr('');
+  }, [isOpen, activeItem.id]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -176,7 +197,10 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
     setSubmitting(true);
     const orderId = `ST-${Math.floor(10000 + Math.random() * 89999)}`;
     const msgIds = selectedMessageIds || ownerConfig.defaultMessageIds;
-    const appFocus = selectedAppName || 'Complete 8-App Kit';
+    const appFocus =
+      activeItem.id === 'bundle:all-in-one' && selectedAppName
+        ? `${activeItem.title} (${selectedAppName})`
+        : activeItem.title;
     const formattedTime = new Date().toLocaleString('en-IN', {
       day: '2-digit',
       month: 'short',
@@ -195,6 +219,8 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
           buyerName: cleanName,
           buyerGmail: cleanGmail,
           buyerTelegram: cleanTg,
+          itemId: activeItem.id,
+          itemCategory: activeItem.category,
           appFocus,
           utr: cleanUtr,
           amountInr: amount,
@@ -254,7 +280,7 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
           <div className="flex items-center gap-2.5">
             <RealAppIcon brand="telegram" className="w-6 h-6 shrink-0" />
             <h2 className="font-display text-base sm:text-lg font-bold text-zinc-100">
-              Complete Selling Startup Kit · ₹{amount}
+              {activeItem.title} · ₹{amount}
             </h2>
           </div>
           <button
@@ -368,6 +394,29 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                     <Send className="w-3.5 h-3.5" />
                     <span>Save Panel Links &amp; Kit to TG Saved Messages</span>
                   </a>
+                  {activeItem.unlockedCode && activeItem.deliverableFilename && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mime = activeItem.deliverableFilename!.endsWith('.html')
+                          ? 'text/html'
+                          : activeItem.deliverableFilename!.endsWith('.py')
+                          ? 'text/x-python'
+                          : 'text/plain';
+                        const blob = new Blob([activeItem.unlockedCode!], { type: mime });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = activeItem.deliverableFilename!;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs sm:text-sm font-semibold py-2.5 px-4 rounded-xl"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download {activeItem.deliverableFilename}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -398,7 +447,7 @@ export const StartupCheckoutModal: React.FC<StartupCheckoutModalProps> = ({
                     className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs sm:text-sm font-medium py-2.5 px-4 rounded-xl"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Download Panel Links &amp; Kit (.txt)</span>
+                    <span>Download Unlocked Details (.txt)</span>
                   </button>
                 </>
               ) : receipt.status === 'pending' ? (
